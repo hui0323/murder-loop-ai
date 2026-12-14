@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import type { TurnBrief } from '@murder-loop-ai/ai-contracts';
 import { DEADLINE_MINUTE, type ActionPlan, type GameState } from '@murder-loop-ai/shared';
 import { createInitialGameState } from '../state/createInitialState';
-import { applySimplifiedStorylets } from './simplifiedStorylets';
+import { applySimplifiedStorylets, storyletDomain } from './simplifiedStorylets';
 import { isSimplifiedGuidanceRequest, isSimplifiedInformationRequest, recommendSimplifiedActions, resolveSimplifiedGuidanceTurn } from './simplifiedGuidance';
-import { commitPreparedLowRiskTurn, prepareLowRiskTurn } from '../takeover/lowRiskTakeover';
+import { applyStoryletsToPreparedTurn, commitPreparedLowRiskTurn, prepareLowRiskTurn } from '../takeover/lowRiskTakeover';
 import { projectConfirmedKnowledgeAndClues } from '../takeover/knowledgeClueTakeover';
 import { InMemoryAtomicTurnStore } from '../commit/atomicTurnCommit';
 import { applyPlayerActions } from '../rules/applyPlayerActions';
@@ -320,6 +320,46 @@ function testClosedRouteChoicesAndEvidenceSemantics() {
   console.log('simplifiedStorylets: closed route choices and evidence semantics passed');
 }
 
+function testDeferredStoryletsApplyOnceByDomain() {
+  const state = createInitialGameState();
+  state.minute = 23 * 60 + 35;
+  const result = prepareLowRiskTurn({
+    state,
+    brief: brief('secure_entry', ['front_door', 'chair']),
+    allowHighRiskContinuation: true,
+    deferStorylets: true,
+  });
+  assert.equal(result.status, 'prepared');
+  if (result.status !== 'prepared') throw new Error('expected deferred turn');
+  const initialAmbient = result.ambient;
+  assert.equal(initialAmbient, undefined);
+  assert.ok(!result.eventCandidates.some(({ event }) => event.id.includes('chen.final_warning')));
+
+  const allowedStoryletIds = new Set(['chen.final_warning_blocked']);
+  applyStoryletsToPreparedTurn({
+    prepared: result,
+    brief: brief('secure_entry', ['front_door', 'chair']),
+    allowedStoryletIds,
+  });
+  const ambientAfterFirst = result.ambient;
+  assert.ok(ambientAfterFirst);
+  assert.equal((ambientAfterFirst.text.match(/最后问一次/g) ?? []).length, 1);
+  assert.ok(result.playerResult.state.storyFlags?.['storylet.chen.final_warning_blocked']);
+
+  applyStoryletsToPreparedTurn({
+    prepared: result,
+    brief: brief('secure_entry', ['front_door', 'chair']),
+    allowedStoryletIds,
+  });
+  const ambientAfterSecond = result.ambient;
+  assert.ok(ambientAfterSecond);
+  assert.equal((ambientAfterSecond.text.match(/最后问一次/g) ?? []).length, 1);
+  assert.equal(result.eventCandidates.filter(({ event }) => (
+    event.id.includes('chen.final_warning_blocked')
+  )).length, 1);
+  console.log('simplifiedStorylets: deferred storylets apply once by domain passed');
+}
+
 function testGenericPackageOpeningUsesCanonicalInspection() {
   const state = createInitialGameState();
   const turnBrief = brief('act', ['package']);
@@ -354,11 +394,199 @@ function testOpeningAndInspectionAreOnePlayerAction() {
   });
   const result = prepared(state, turnBrief);
   assert.equal(result.plan.actions.length, 1);
-  assert.equal(result.playerResult.timePassed, 5);
+  assert.equal(result.playerResult.timePassed, 2);
   assert.ok(result.playerResult.domainEvents.some((event) => event.eventType === 'package_opened'));
   assert.ok(!result.playerResult.domainEvents.some((event) => event.eventType === 'package_reinspected'));
   assert.doesNotMatch(result.playerResult.text, /再次检查/);
   console.log('simplifiedStorylets: opening and inspection coalescing passed');
+}
+
+function testRecordingSetupIsOnePlayerAction() {
+  const state = createInitialGameState();
+  state.run = 2;
+  const turnBrief = brief('record', ['phone']);
+  const recordingAction = turnBrief.orderedActions[0];
+  recordingAction.dependsOnActionIds = ['action-position-phone'];
+  recordingAction.originalSpan = { start: 9, end: 13, text: '打开录音' };
+  turnBrief.orderedActions.unshift({
+    ...recordingAction,
+    actionId: 'action-position-phone',
+    operation: 'act',
+    dependsOnActionIds: [],
+    originalSpan: { start: 0, end: 8, text: '把手机放在门边' },
+  });
+  const result = prepared(state, turnBrief);
+  assert.equal(result.plan.actions.length, 1);
+  assert.equal(result.plan.actions[0].intent, 'record');
+  assert.equal(result.playerResult.timePassed, 1);
+  assert.equal(result.playerResult.state.room.phone.state.recording, true);
+  assert.doesNotMatch(result.playerResult.text, /电量|电池/);
+  console.log('simplifiedStorylets: recording setup coalescing passed');
+}
+
+function testSemanticActionTimeCosts() {
+  const state = createInitialGameState();
+  const photograph = prepared(state, brief('preserve_evidence', ['package']));
+  assert.equal(photograph.playerResult.timePassed, 1);
+
+  const secure = prepared(state, brief('secure_entry', ['front_door', 'chair']));
+  assert.equal(secure.playerResult.timePassed, 5);
+
+  const deadlineState = createInitialGameState();
+  deadlineState.minute = DEADLINE_MINUTE - 3;
+  const waitBrief = brief('wait', ['player']);
+  waitBrief.orderedActions[0].originalSpan = { start: 0, end: 9, text: '保持安静，等到23:47' };
+  const waiting = prepared(deadlineState, waitBrief);
+  assert.equal(waiting.playerResult.timePassed, 3);
+  assert.equal(waiting.playerResult.state.minute, DEADLINE_MINUTE);
+  console.log('simplifiedStorylets: semantic action time costs passed');
+}
+
+function testExternalAssistantSideAction() {
+  const state = createInitialGameState();
+  state.run = 2;
+  state.room.package.inspected = true;
+  state.room.package.state.opened = true;
+  state.room.package_medicine_blister.visible = true;
+  const route = state.route;
+  const clueCount = state.clues.length;
+  const killerKnowledge = structuredClone(state.killerKnowledge);
+  const turnBrief = brief('communicate', ['external_assistant'], {
+    communication: '把药板照片发给豆包，询问这是什么东西',
+  });
+  const communicationAction = turnBrief.orderedActions[0];
+  communicationAction.dependsOnActionIds = ['action-photograph-pill'];
+  turnBrief.orderedActions.unshift({
+    ...communicationAction,
+    actionId: 'action-photograph-pill',
+    operation: 'photograph',
+    targetIds: ['package_medicine_blister'],
+    dependsOnActionIds: [],
+    originalSpan: { start: 0, end: 9, text: '把包裹里的药板拍下来' },
+  });
+  const result = prepared(state, turnBrief);
+  assert.equal(result.playerResult.timePassed, 2);
+  assert.equal(result.playerResult.state.route, route);
+  assert.equal(result.playerResult.state.ending, null);
+  assert.equal(result.playerResult.state.clues.length, clueCount);
+  assert.deepEqual(result.playerResult.state.killerKnowledge, killerKnowledge);
+  assert.ok(Object.values(result.playerResult.state.assets).some((asset) => (
+    asset.kind === 'image'
+    && asset.sourceEntityIds.includes('package_medicine_blister')
+    && asset.accessibleToActorIds.includes('external_assistant')
+  )));
+  const response = result.eventCandidates.find(({ event }) => (
+    event.id.includes('service.external_assistant.')
+  ));
+  assert.ok(response);
+  assert.match(response.event.summary, /泡罩包装|无法可靠识别/);
+  assert.equal(storyletDomain('service.external_assistant.communication-test'), 'system');
+  assert.ok(result.ambient?.segments?.some((segment) => (
+    segment.channel === 'phone' && /豆包/.test(segment.text)
+  )));
+
+  const situatedState = createInitialGameState();
+  situatedState.run = 2;
+  const situated = brief('communicate', ['phone'], {
+    communication: '打开豆包，询问这个药板是什么',
+  });
+  situated.communications[0].channel = 'local_voice';
+  situated.communications[0].recipientIds = [];
+  situated.communications[0].intendedAudience = [];
+  situated.communications[0].situatedAudience = {
+    anchorEntityIds: ['phone'],
+    description: '手机上的豆包助手',
+  };
+  const normalized = prepared(situatedState, situated);
+  assert.deepEqual(normalized.plan.actions[0].target, 'external_assistant');
+  assert.match(normalized.ambient?.text ?? '', /豆包回复/);
+  assert.doesNotMatch(normalized.playerResult.text, /朝着手机附近开口/);
+
+  const unavailableState = createInitialGameState();
+  unavailableState.run = 2;
+  unavailableState.phoneFunctional = false;
+  const unavailable = prepared(unavailableState, brief('communicate', ['external_assistant'], {
+    communication: '打开豆包，询问这个药板是什么',
+  }));
+  assert.ok(unavailable.playerResult.domainEvents.some((event) => (
+    event.eventType === 'message_delivery_failed'
+  )));
+  assert.ok(!unavailable.eventCandidates.some(({ event }) => (
+    event.id.includes('service.external_assistant.')
+  )));
+  console.log('simplifiedStorylets: external assistant side action passed');
+}
+
+function testPoliceDispatchChangesOutcome() {
+  const state = createInitialGameState();
+  state.run = 2;
+  state.minute = 23 * 60 + 20;
+  const result = prepared(state, brief('call_police', ['police_dispatch'], {
+    communication: '我在青荷公寓503，陈怀民在门外威胁我',
+  }));
+  assert.equal(result.playerResult.state.policePhase, 'real_police_en_route');
+  assert.equal(result.playerResult.state.policeEtaMinute, 23 * 60 + 26);
+  result.playerResult.state.minute = result.playerResult.state.policeEtaMinute;
+  const arrived = applySimplifiedStorylets({
+    state: result.playerResult.state,
+    brief: brief('wait', ['player']),
+  });
+  assert.ok(arrived.some((event) => event.id === 'police.arrived'));
+  assert.equal(result.playerResult.state.policePhase, 'arrived');
+  assert.equal(result.playerResult.state.ending, 'escaped_no_evidence');
+
+  const pending = prepared(state, brief('communicate', ['police_dispatch'], {
+    communication: '我要报警，有人在我门外',
+  }));
+  assert.equal(pending.playerResult.state.policePhase, 'dispatch_pending');
+  const followUp = prepared(pending.playerResult.state, brief('communicate', ['police_dispatch'], {
+    communication: '我在青荷公寓503，陈怀民正在门外威胁我',
+  }));
+  assert.equal(followUp.playerResult.state.policePhase, 'real_police_en_route');
+  console.log('simplifiedStorylets: police dispatch changes outcome passed');
+}
+
+function testLethalPathsRequireEntryAndCounterplay() {
+  const base = createInitialGameState();
+  base.run = 2;
+  base.minute = DEADLINE_MINUTE;
+  base.route = 'fortify';
+  base.room.front_door.state.locked = true;
+  base.room.front_door.state.chainLocked = true;
+
+  const lockpick = structuredClone(base);
+  lockpick.storyFlags = { 'storylet.chen.lockpick_progress': true };
+  const lockpickEvents = applySimplifiedStorylets({ state: lockpick, brief: brief('wait', ['player']) });
+  assert.equal(lockpick.ending, 'death');
+  assert.match(lockpickEvents.find((event) => event.id === 'ending.loop_death')?.summary ?? '', /锁舌|门链被隔门割断/);
+
+  const barricaded = structuredClone(base);
+  barricaded.room.front_door.state.barricaded = true;
+  applySimplifiedStorylets({ state: barricaded, brief: brief('wait', ['player']) });
+  assert.notEqual(barricaded.ending, 'death');
+
+  const fakePolice = structuredClone(base);
+  fakePolice.policePhase = 'misled';
+  fakePolice.room.front_door.state.opened = true;
+  const fakePoliceEvents = applySimplifiedStorylets({ state: fakePolice, brief: brief('wait', ['player']) });
+  assert.equal(fakePolice.ending, 'death');
+  assert.match(fakePoliceEvents.find((event) => event.id === 'ending.loop_death')?.summary ?? '', /自称警察|接警编号/);
+
+  const verified = structuredClone(base);
+  verified.storyFlags = { 'storylet.chen.fake_police_probe': true };
+  const verificationBrief = brief('communicate', ['police_dispatch'], {
+    communication: '核验接警编号和门外警察身份',
+  });
+  verificationBrief.orderedActions[0].originalSpan = {
+    start: 0,
+    end: 22,
+    text: '我拨打110，核验接警编号和门外警察身份',
+  };
+  const verification = prepared(verified, verificationBrief);
+  assert.equal(verification.plan.actions[0].intent, 'verify_identity');
+  assert.equal(verification.playerResult.state.policePhase, 'real_police_en_route');
+  assert.notEqual(verification.playerResult.state.ending, 'death');
+  console.log('simplifiedStorylets: lethal paths require entry and counterplay passed');
 }
 
 function testRepeatedPackageInspectionUsesKnownState() {
@@ -384,6 +612,28 @@ function testRepeatedPackageInspectionUsesKnownState() {
   console.log('simplifiedStorylets: repeated inspection uses known state passed');
 }
 
+function testUniquePackageReferenceResolution() {
+  const state = createInitialGameState();
+  state.run = 2;
+  state.room.package.inspected = true;
+  state.room.package.state.opened = true;
+  state.room.package_numeric_note.visible = true;
+  const turnBrief = brief('inspect', ['package']);
+  turnBrief.orderedActions[0].originalSpan = { start: 0, end: 11, text: '里面那张纸写了什么' };
+  turnBrief.ambiguities = [{
+    id: 'ambiguity-paper-reference',
+    originalSpan: { start: 0, end: 11, text: '里面那张纸写了什么' },
+    description: '纸张指代可能不明确',
+    impact: 'state',
+    requiresClarification: true,
+  }];
+  const result = prepared(state, turnBrief);
+  assert.equal(result.playerResult.state.room.package_numeric_note.inspected, true);
+  assert.deepEqual(result.plan.actions[0].target, 'package_numeric_note');
+  assert.match(result.playerResult.text, /23:47|货必须到/);
+  console.log('simplifiedStorylets: unique package reference resolution passed');
+}
+
 function testDoorstepCommunicationStaysOffPhone() {
   const state = createInitialGameState();
   state.run = 2;
@@ -404,6 +654,23 @@ function testDoorstepCommunicationStaysOffPhone() {
   )));
   assert.ok(!result.ambient?.segments?.some((segment) => segment.channel === 'phone'));
   console.log('simplifiedStorylets: doorstep channel and direct reply passed');
+}
+
+function testFinalWarningReplyKeepsOneConsistentStrategy() {
+  const state = createInitialGameState();
+  state.minute = 23 * 60 + 40;
+  state.room.front_door.state.locked = true;
+  state.room.front_door.state.chainLocked = true;
+  const turnBrief = brief('communicate', ['chen_huaimin'], { communication: '好的' });
+  turnBrief.communications[0].channel = 'local_voice';
+  turnBrief.orderedActions[0].originalSpan = { start: 0, end: 8, text: '我隔门回答好的' };
+  const events = applySimplifiedStorylets({ state, brief: turnBrief });
+  const chenEvents = events.filter((event) => event.actorId === 'chen_huaimin');
+  assert.equal(chenEvents.length, 1);
+  assert.equal(chenEvents[0].id, 'chen.final_warning_blocked');
+  assert.match(chenEvents[0].summary, /先休息/);
+  assert.doesNotMatch(chenEvents[0].summary, /明天|最后问一次/);
+  console.log('simplifiedStorylets: final warning reply keeps one strategy passed');
 }
 
 function testRemoteRecipientCannotUseDoorstepVoice() {
@@ -543,10 +810,18 @@ testEscapeAndEvidenceEndings();
 await testCompleteTruthRequiresCurrentRecording();
 testPersistentRecordingKnowledgeDoesNotReplaceNewEvidence();
 testClosedRouteChoicesAndEvidenceSemantics();
+testDeferredStoryletsApplyOnceByDomain();
 testGenericPackageOpeningUsesCanonicalInspection();
 testOpeningAndInspectionAreOnePlayerAction();
+testRecordingSetupIsOnePlayerAction();
+testSemanticActionTimeCosts();
+testExternalAssistantSideAction();
+testPoliceDispatchChangesOutcome();
+testLethalPathsRequireEntryAndCounterplay();
 testRepeatedPackageInspectionUsesKnownState();
+testUniquePackageReferenceResolution();
 testDoorstepCommunicationStaysOffPhone();
+testFinalWarningReplyKeepsOneConsistentStrategy();
 testRemoteRecipientCannotUseDoorstepVoice();
 testUnsupportedTransitionsCannotReportFakeSuccess();
 testGuidanceUsesProgressInsteadOfUncheckedObjects();

@@ -77,7 +77,8 @@ assert.equal(prepared.playerResult.state.room.front_door.state.chainLocked, true
 assert.equal(prepared.playerResult.state.room.front_door.state.barricaded, true);
 assert.equal(prepared.playerResult.state.room.chair.state.movedToDoor, true);
 assert.equal(prepared.playerResult.state.playerHolding, 'phone_charger');
-assert.equal(prepared.playerResult.state.minute, before.minute + 10);
+assert.equal(prepared.playerResult.timePassed, 9, 'inspection 1 + photograph 1 + barricade 5 + message 1 + pickup 1');
+assert.equal(prepared.playerResult.state.minute, before.minute + prepared.playerResult.timePassed);
 assert.equal(prepared.playerResult.state.phoneBattery, before.phoneBattery, 'passive battery drain is disabled');
 assert.equal(prepared.playerResult.state.room.phone.state.battery, prepared.playerResult.state.phoneBattery);
 assert.deepEqual(prepared.playerResult.state.clues, before.clues, 'phase 3 cannot write clues');

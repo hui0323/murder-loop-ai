@@ -469,6 +469,9 @@ function buildCompactPlayerContext(
     entityAliasIndex[roomObject.id] = [roomObject.id];
     entityAliasIndex[roomObject.name] = [roomObject.id];
   }
+  entityAliasIndex.external_assistant = [
+    'external_assistant', '豆包', 'AI助手', '手机助手', '智能助手',
+  ];
   return {
     facts: knowledge.player.facts,
     availableAssets: listPlayerAvailableAssets(state),
@@ -485,7 +488,7 @@ function buildCompactPlayerContext(
       'wait',
       ...(state.phoneFunctional ? ['photograph', 'record'] : []),
     ],
-    activeCommunicationActorIds: ['lin_yue', 'police_dispatch', 'chen_huaimin'],
+    activeCommunicationActorIds: ['lin_yue', 'police_dispatch', 'chen_huaimin', 'external_assistant'],
     recentConfirmedEventIds: (state.world?.events ?? []).slice(-5).map((event) => event.id),
     entityAliasIndex,
     recentReferenceCandidates: [],

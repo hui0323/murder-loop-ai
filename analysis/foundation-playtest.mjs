@@ -94,6 +94,7 @@ assert.ok(!body.storyLog.some((node) => node.content.includes('电量')));
 
 state.room.front_door.state.locked = true;
 state.room.front_door.state.chainLocked = true;
+state.room.front_door.state.barricaded = true;
 state.ending = null;
 state.endingReason = null;
 state.phase = 'pre_2347_countdown';

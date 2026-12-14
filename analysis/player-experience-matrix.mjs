@@ -126,13 +126,13 @@ await waitForServer();
     version = body.outputStateVersion;
     if (input === inputs[0]) {
       assert.equal(state.room.package.state.opened, true);
-      assert.equal(state.minute, 23 * 60 + 5, 'opening plus inspection must cost only one action');
+      assert.equal(state.minute, 23 * 60 + 2, 'opening plus inspection must use semantic action costs');
       assert.doesNotMatch(visibleText(body, 'action_result'), /再次检查/);
       assert.ok(state.clues.some((clue) => clue.id === 'package_contents'));
     }
   }
 
-  for (let index = 0; !body.ending && index < 5; index += 1) {
+  for (let index = 0; !body.ending && index < 12; index += 1) {
     body = await post({ scenario, input: '保持安静，继续等待门外的变化', state, version });
     state = body.coreState;
     version = body.outputStateVersion;
@@ -179,7 +179,7 @@ await waitForServer();
     state,
     version,
   });
-  assert.match(visibleText(body, 'action_result'), /发送|发给|消息/);
+  assert.match(visibleText(body, 'action_result'), /发送|发给|消息|送达/);
   assert.match(visibleText(body), /【手机消息】/);
   assert.doesNotMatch(visibleText(body), /隔着入户门对林越/);
   state = body.coreState;

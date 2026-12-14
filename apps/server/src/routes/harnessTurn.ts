@@ -20,7 +20,7 @@ import {
   type RuleEvent, type RuleResult, type StoryLogEntry, type TurnResolution,
 } from '@murder-loop-ai/shared';
 import { completeRoleJson } from '../ai/openaiClient';
-import { createAiHarness, createAiHarnessAdapters } from '../ai/harnessAiAdapters';
+import { createAiHarness, createAiHarnessAdapters, type AiHarnessAdapterRuntime } from '../ai/harnessAiAdapters';
 import { createAiShadowAdapters } from '../ai/shadowAiAdapters';
 import { env } from '../env';
 import {
@@ -51,6 +51,8 @@ import {
   type LowRiskTakeoverService,
 } from '../takeover/lowRiskTakeoverService';
 import { buildConfirmedAiFirstResolution } from '../takeover/confirmedAiFirstResolution';
+import { createStoryletResolver, type StoryletRuntimeSummary } from '../agent-runtime/storyletResolver';
+import type { ToolCompletion } from '../agent-runtime/types';
 import {
   createSemanticPrefetchService,
   type SemanticPrefetchClaim,
@@ -76,6 +78,8 @@ export interface HarnessTurnRouteOptions {
   lowRiskTakeoverService?: LowRiskTakeoverService | null;
   semanticPrefetchService?: SemanticPrefetchService | null;
   gameSessionStore?: GameSessionStore;
+  toolCompletion?: ToolCompletion;
+  toolRuntimeEnabled?: boolean;
 }
 
 interface HarnessResponseTraceEntry {
@@ -376,6 +380,11 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
     stateVersion: number;
     state: GameState;
   }>();
+  const turnExecutionRecords = new Map<string, {
+    status: 'in_progress' | 'completed';
+    input: string;
+    response?: Record<string, unknown>;
+  }>();
   const anyStateTakeoverEnabled = env.aiLowRiskTakeoverEnabled
     || env.aiKnowledgeClueTakeoverEnabled
     || env.aiHighRiskTakeoverEnabled
@@ -389,13 +398,19 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
           highRiskTakeoverEnabled: env.aiHighRiskTakeoverEnabled
             || env.aiLegacyMainPathExitEnabled,
           legacyMainPathExitEnabled: env.aiLegacyMainPathExitEnabled,
+          storyletResolver: createStoryletResolver({
+            complete: options.toolCompletion,
+            enabled: options.toolRuntimeEnabled ?? env.aiToolRuntimeEnabled,
+          }),
         })
       : null
     : options.lowRiskTakeoverService;
   const shadowCoordinator = options.shadowCoordinator === undefined
     ? env.aiShadowRunEnabled || anyStateTakeoverEnabled
       ? createShadowRunCoordinator({
-          deadlineMs: env.aiShadowDeadlineMs,
+          deadlineMs: (options.toolRuntimeEnabled ?? env.aiToolRuntimeEnabled)
+          ? env.aiToolCommitDeadlineMs
+          : env.aiShadowDeadlineMs,
           compilerTimeoutMs: env.aiShadowCompilerTimeoutMs,
           mainFactAuthorizationMode: env.aiShadowMainFactAuthorizationMode,
         })
@@ -544,6 +559,20 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
         gameSessionId,
       });
     }
+    const executionKey = `${gameSessionId}:${gameSessionLoopId(gameSessionId, bootstrapState.run)}:${requestedStateVersion}`;
+    const existingExecution = turnExecutionRecords.get(executionKey);
+    if (existingExecution?.status === 'completed' && existingExecution.response) {
+      if (existingExecution.input === input) return existingExecution.response;
+    }
+    if (existingExecution?.status === 'in_progress') {
+      return reply.code(409).send({
+        error: 'turn_in_progress',
+        gameSessionId,
+        inputStateVersion: requestedStateVersion,
+      });
+    }
+    turnExecutionRecords.set(executionKey, { status: 'in_progress', input });
+    try {
     const openedSession = gameSessionStore.open({
       gameSessionId,
       inputStateVersion: requestedStateVersion,
@@ -694,10 +723,14 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
     }
 
     const adapterBundle = options.createAiAdapters?.(input, state);
-    const aiAdapters = adapterBundle?.aiAdapters ?? createAiHarnessAdapters();
+    const aiAdapters = adapterBundle?.aiAdapters ?? createAiHarnessAdapters({
+      toolCompletion: options.toolCompletion,
+      toolRuntimeEnabled: options.toolRuntimeEnabled,
+    });
     const harness = createHarness(aiAdapters, harnessOptions);
     const routeWarnings = [
       ...(adapterBundle?.coordination?.warnings ?? []),
+      ...((aiAdapters as AiHarnessAdapterRuntime).toolRuntimeWarnings ?? []),
       ...(semanticPrefetchWarning ? [semanticPrefetchWarning] : []),
     ];
     const routeJudgements = adapterBundle?.coordination?.judgements ?? {};
@@ -744,6 +777,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
     const lowRiskTakeoverStartedAt = performance.now();
     const lowRiskTakeoverDuration = () => Math.round(performance.now() - lowRiskTakeoverStartedAt);
     let lowRiskTakeoverCoordination: Record<string, unknown> | undefined;
+    let storyletRuntime: StoryletRuntimeSummary | undefined;
     let knowledgeClueTakeoverCoordination: Record<string, unknown> | undefined;
     let highRiskTakeoverCoordination: Record<string, unknown> | undefined;
     let legacyMainPathExitCoordination: Record<string, unknown> | undefined;
@@ -784,6 +818,8 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
             };
           }
         } else if (preparation.status === 'prepared') {
+          storyletRuntime = preparation.storyletRuntime;
+          routeWarnings.push(...(storyletRuntime?.warnings ?? []));
           const ruleCommitStartedAt = performance.now();
           resolution = legacyMainPathExitActive
             ? buildConfirmedAiFirstResolution({
@@ -1314,7 +1350,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
       state: resolution.finalState,
     });
 
-    return {
+    const response = {
       gameSessionId,
       inputStateVersion: sessionStateVersion,
       outputStateVersion,
@@ -1347,6 +1383,10 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
           shadowRun: { turnId: shadowSession.envelope.turnId, status: 'scheduled' as const },
         } : {}),
         ...(lowRiskTakeoverCoordination ? { lowRiskTakeover: lowRiskTakeoverCoordination } : {}),
+        ...(storyletRuntime ? { storyletRuntime } : {}),
+        toolRuntime: {
+          traces: (aiAdapters as AiHarnessAdapterRuntime).toolRuntimeTraces ?? [],
+        },
         ...(knowledgeClueTakeoverCoordination ? {
           knowledgeClueTakeover: knowledgeClueTakeoverCoordination,
         } : {}),
@@ -1375,6 +1415,17 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
         } : {}),
       },
     };
+    turnExecutionRecords.set(executionKey, { status: 'completed', input, response });
+    if (turnExecutionRecords.size > 1_000) {
+      const oldestKey = turnExecutionRecords.keys().next().value;
+      if (oldestKey) turnExecutionRecords.delete(oldestKey);
+    }
+    return response;
+    } finally {
+      if (turnExecutionRecords.get(executionKey)?.status === 'in_progress') {
+        turnExecutionRecords.delete(executionKey);
+      }
+    }
   });
 }
 

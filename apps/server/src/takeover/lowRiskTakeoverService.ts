@@ -26,6 +26,7 @@ import {
 } from '@murder-loop-ai/game-core';
 import type { GameState, RecommendedAction } from '@murder-loop-ai/shared';
 import type { ShadowRunSession } from '../shadow/shadowCoordinator';
+import type { StoryletResolverInput, StoryletRuntimeSummary } from '../agent-runtime/storyletResolver';
 
 export type LowRiskTakeoverBypassReason =
   | Exclude<LowRiskTakeoverPreparation, { status: 'prepared' }>['reason']
@@ -36,6 +37,7 @@ export type LowRiskTakeoverPrepareResult = {
   status: 'prepared';
   prepared: PreparedLowRiskTurn;
   recommendedActions: RecommendedAction[];
+  storyletRuntime?: StoryletRuntimeSummary;
 } | {
   status: 'non_action';
   brief: TurnBrief;
@@ -99,6 +101,7 @@ export interface LowRiskTakeoverServiceOptions {
   knowledgeClueTakeoverEnabled?: boolean;
   highRiskTakeoverEnabled?: boolean;
   legacyMainPathExitEnabled?: boolean;
+  storyletResolver?: (input: StoryletResolverInput) => Promise<StoryletRuntimeSummary>;
 }
 
 export function createLowRiskTakeoverService(
@@ -152,6 +155,7 @@ export function createLowRiskTakeoverService(
         brief: gate.brief,
         aiPlayerOutcomes,
         allowHighRiskContinuation: highRiskTakeoverEnabled,
+        deferStorylets: Boolean(options.storyletResolver),
       });
       if (preparation.status === 'not_eligible') {
         return {
@@ -160,6 +164,14 @@ export function createLowRiskTakeoverService(
           fallbackMode: 'formal_rejection',
         };
       }
+
+      const storyletRuntime = options.storyletResolver
+        ? await options.storyletResolver({
+            prepared: preparation,
+            brief: gate.brief,
+            aiPlayerOutcomes,
+          })
+        : undefined;
 
       const publishAiDownstream = arbitrationCanPublishCreativeOutputs(wave);
       const downstreamEvents = publishAiDownstream
@@ -196,6 +208,7 @@ export function createLowRiskTakeoverService(
         status: 'prepared',
         prepared: preparation,
         recommendedActions,
+        storyletRuntime,
       };
     },
 

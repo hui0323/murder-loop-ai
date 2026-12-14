@@ -1,6 +1,7 @@
 import type { ProposedEvent, TurnBrief } from '@murder-loop-ai/ai-contracts';
 import { DEADLINE_MINUTE, type GameState, type NarrationChannel, type RuleEvent } from '@murder-loop-ai/shared';
 import { markEnding } from '../rules/endingRules';
+import { EXTERNAL_ASSISTANT_ID, resolveExternalAssistantReplies } from '../sideActions/externalServices';
 
 export interface SimplifiedStoryletClue {
   id: 'li_warning_to_linyue' | 'handoff_recording';
@@ -25,10 +26,19 @@ export interface SimplifiedStoryletEvent {
   clue?: SimplifiedStoryletClue;
 }
 
+export type StoryletDomain = 'director' | 'killer_policy' | 'system';
+
+export function storyletDomain(id: string): StoryletDomain {
+  if (id.startsWith('ending.') || id.startsWith('police.') || id.startsWith('service.')) return 'system';
+  if (id.startsWith('chen.') || id.startsWith('handoff.')) return 'killer_policy';
+  return 'director';
+}
+
 interface StoryletInput {
   state: GameState;
   brief: TurnBrief;
   aiPlayerOutcomes?: ProposedEvent[];
+  allowedStoryletIds?: ReadonlySet<string>;
 }
 
 export function simplifiedRouteChoiceFromText(text: string): 'leave' | 'surrender' | undefined {
@@ -91,12 +101,29 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     event: Omit<SimplifiedStoryletEvent, 'id'>,
     apply?: () => void,
   ) => {
+    if (input.allowedStoryletIds && !input.allowedStoryletIds.has(id)) return;
     const flagId = `storylet.${id}`;
     if (flags[flagId]) return;
     flags[flagId] = true;
     apply?.();
     events.push({ id, ...event });
   };
+
+  // External services are Host-owned Side Actions, never director-selected NPCs.
+  for (const reply of resolveExternalAssistantReplies(state, brief)) {
+    push(reply.id, {
+      eventType: 'external_service_response',
+      kind: 'information_transfer',
+      actorId: reply.actorId,
+      operation: 'respond',
+      targetIds: [EXTERNAL_ASSISTANT_ID],
+      subject: reply.subject,
+      summary: reply.summary,
+      facts: reply.facts,
+      ruleKind: 'message',
+      channel: 'phone',
+    });
+  }
 
   // Communication replies are grounded in the exact delivered message, not NPC omniscience.
   const linYueMessages = brief.communications.filter((communication) => (
@@ -198,30 +225,98 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
   const spokeToChenAtDoor = doorAudienceMessages.length > 0
     && (doorAudienceMessages.some((message) => message.channel === 'local_voice')
       || /门外|门口|隔门|大声|质问/.test(chenText));
-  if (spokeToChenAtDoor && !flags.packageSurrendered) {
-    const asksIdentity = /你是谁|谁在外面|干什么|做什么|为什么|质问/.test(chenText);
-    push('chen.doorstep_reply', {
-      eventType: 'chen_doorstep_reply',
-      kind: 'information_transfer',
-      actorId: 'chen_huaimin',
-      operation: 'communicate',
-      targetIds: ['front_door'],
-      subject: 'chen_huaimin',
-      summary: asksIdentity
-        ? '陈怀民在门外停了一下：“我是房东。你先把纸箱收好，别动里面的东西。”'
-        : '陈怀民在门外回答：“行，那你先休息。包裹的事我明天再来确认。”',
-      facts: ['chen_doorstep_reply:true'],
-      ruleKind: 'message',
-      channel: 'doorstep',
-      npcReply: true,
-    });
-  }
-
   // A time jump may cross both pressure thresholds. The final warning takes precedence
   // so a single turn never narrates the same door attempt as two separate beats.
   const finalWarningDue = state.minute >= 23 * 60 + 40
     && state.minute < DEADLINE_MINUTE
     && !flags.packageSurrendered;
+
+  if (spokeToChenAtDoor && !flags.packageSurrendered) {
+    const asksIdentity = /你是谁|谁在外面|干什么|做什么|为什么|质问/.test(chenText);
+    const id = finalWarningDue
+      ? isDoorSecured() ? 'chen.final_warning_blocked' : 'chen.final_warning_open_path'
+      : 'chen.doorstep_reply';
+    push(id, {
+      eventType: finalWarningDue ? 'chen_final_warning' : 'chen_doorstep_reply',
+      kind: 'information_transfer',
+      actorId: 'chen_huaimin',
+      operation: 'communicate',
+      targetIds: ['front_door'],
+      subject: 'chen_huaimin',
+      summary: finalWarningDue
+        ? asksIdentity
+          ? `陈怀民在门外停了一下：“我是房东。”随后，锁芯响了一声。${isDoorSecured() ? '门链随即绷紧，门没有被推开。' : '门没有反锁，门链也没有扣上。他没有再给你离开的时间。'}`
+          : `陈怀民在门外停了几秒：“行，那你先休息。”下一秒，钥匙在锁芯里轻轻一转。${isDoorSecured() ? '门链随即绷紧，门没有被推开。' : '门没有反锁，门链也没有扣上。他没有再给你离开的时间。'}`
+        : asksIdentity
+          ? '陈怀民在门外停了一下：“我是房东。你先把纸箱收好，别动里面的东西。”'
+          : '陈怀民在门外回答：“行，那你先休息。包裹的事以后再说。”',
+      facts: [
+        finalWarningDue
+          ? `chen_final_warning:${isDoorSecured() ? 'blocked' : 'entry_possible'}`
+          : 'chen_doorstep_reply:true',
+      ],
+      ruleKind: finalWarningDue ? 'threat' : 'message',
+      channel: 'doorstep',
+      npcReply: true,
+    });
+  }
+
+
+  const policeMessages = brief.communications.filter((communication) => (
+    communication.recipientIds.some((id) => ['police', 'police_dispatch'].includes(id))
+  ));
+  const policeActions = brief.orderedActions.filter((action) => (
+    ['call_police', 'communicate'].includes(action.operation)
+    && action.targetIds.some((id) => ['police', 'police_dispatch'].includes(id))
+  ));
+  if ((policeMessages.length > 0 || policeActions.length > 0)
+    && ['not_contacted', 'dispatch_pending'].includes(state.policePhase)) {
+    const policeText = [
+      ...policeMessages.map((message) => message.contentSummary),
+      ...policeActions.map((action) => action.originalSpan.text),
+    ].join(' ');
+    const hasLocation = /503|青荷公寓/.test(policeText);
+    const hasThreat = /陈怀民|房东|门外|危险|威胁|杀|包裹/.test(policeText);
+    const confirmed = hasLocation && hasThreat;
+    push(confirmed ? 'police.dispatch_confirmed' : 'police.dispatch_pending', {
+      eventType: 'police_response',
+      kind: 'information_transfer',
+      actorId: 'police_dispatch',
+      operation: 'communicate',
+      targetIds: ['police_dispatch'],
+      subject: 'police_dispatch',
+      summary: confirmed
+        ? '接线员确认了青荷公寓503室和门外的威胁，告诉你尽量前往一楼公共区域，巡逻车正在赶来。'
+        : '接线员回复：“请说明你现在的位置以及发生了什么。先保持通话，不要向陌生人透露银行卡密码或验证码。”',
+      facts: [`police_phase:${confirmed ? 'real_police_en_route' : 'dispatch_pending'}`],
+      ruleKind: 'message',
+      channel: 'phone',
+      npcReply: true,
+    }, () => {
+      state.policePhase = confirmed ? 'real_police_en_route' : 'dispatch_pending';
+      if (confirmed) state.policeEtaMinute = state.minute + 5;
+    });
+  }
+
+  if (state.policePhase === 'real_police_en_route'
+    && state.policeEtaMinute !== undefined
+    && state.minute >= state.policeEtaMinute
+    && !state.ending) {
+    push('police.arrived', {
+      eventType: 'police_arrived',
+      kind: 'state_transition',
+      actorId: 'real_police',
+      operation: 'arrive',
+      targetIds: ['lobby'],
+      subject: 'real_police',
+      summary: '警方已经到达一楼公共区域。陈怀民停止继续试门，转身离开503门口。',
+      facts: ['police_phase:arrived'],
+      ruleKind: 'state_change',
+      channel: 'room',
+    }, () => {
+      state.policePhase = 'arrived';
+    });
+  }
 
   // At most one Chen pressure beat per turn; terminal endings are handled separately below.
   if (!finalWarningDue && state.minute < DEADLINE_MINUTE && !flags.packageSurrendered) {
@@ -290,6 +385,40 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     });
   }
 
+  if (currentRoute() === 'fortify'
+    && state.minute >= 23 * 60 + 41
+    && state.minute < DEADLINE_MINUTE
+    && !flags.packageSurrendered
+    && state.policePhase !== 'arrived') {
+    if (!state.room.front_door.state.barricaded) {
+      push('chen.lockpick_progress', {
+        eventType: 'chen_lockpick_progress',
+        kind: 'action',
+        actorId: 'chen_huaimin',
+        operation: 'enter',
+        targetIds: ['front_door'],
+        subject: 'front_door',
+        summary: '锁芯里连续传来细微的拨动声，锁舌正在一点点后退。门链仍然绷着，但门后没有椅子阻挡。你可以离开、报警，或继续观察他的下一步。',
+        facts: ['lockpick_progress:true', 'entry_path:technical_unlock'],
+        ruleKind: 'threat',
+        channel: 'doorstep',
+      });
+    } else if (state.policePhase !== 'real_police_en_route') {
+      push('chen.fake_police_probe', {
+        eventType: 'chen_fake_police_probe',
+        kind: 'information_transfer',
+        actorId: 'chen_huaimin',
+        operation: 'communicate',
+        targetIds: ['front_door'],
+        subject: 'chen_huaimin',
+        summary: '门外响起另一组脚步：“503，派出所。开门配合调查。”对方能说出你的房号，却拒绝提供接警编号。',
+        facts: ['fake_police_probe:true', 'entry_path:fake_police'],
+        ruleKind: 'threat',
+        channel: 'doorstep',
+      });
+    }
+  }
+
   if (currentRoute() === 'fortify' && state.run >= 2 && state.minute >= DEADLINE_MINUTE && state.room.phone.state.recording && !flags.packageSurrendered && !flags.handoffRecorded) {
     push('handoff.record_failure', {
       eventType: 'handoff_failure_recorded',
@@ -315,21 +444,70 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     });
   }
 
-  if (state.minute >= DEADLINE_MINUTE && !state.ending) {
-    const safe = currentRoute() !== 'undecided'
-      || Boolean(flags.playerReachedSafety || flags.packageSurrendered || isDoorSecured());
-    const evidenceExternalized = Boolean(flags.evidenceExternalized);
-    const completeTruth = currentRoute() === 'fortify'
-      && evidenceExternalized
-      && hasC1()
-      && hasC2()
-      && hasC4()
-      && flags.handoffRecorded === true;
+  const evidenceExternalized = Boolean(flags.evidenceExternalized);
+  const completeTruth = currentRoute() === 'fortify'
+    && evidenceExternalized
+    && hasC1()
+    && hasC2()
+    && hasC4()
+    && flags.handoffRecorded === true;
 
-    if (!safe) {
-      const deathText = !state.room.front_door.state.locked && !state.room.front_door.state.chainLocked
-        ? '你一直没有反锁，也没有扣门链。锁芯转动后，陈怀民直接推门进来。此前试锁和最后警告已经发生，这一次他没有再给你离开的时间。雨声再次响起时，你重新看见了23:00。'
-        : '你没有同时完成门锁和门链，也没有离开房间。陈怀民在最后一次警告后获得了进入路径，你仍留在房间里，也没有安全去向。雨声再次响起时，你重新看见了23:00。';
+  if (state.policePhase === 'arrived' && !state.ending) {
+    const ending = completeTruth
+      ? markEnding(
+          state,
+          'escaped_with_evidence',
+          'police_arrived_with_evidence',
+          '警方与完整证据同时到达',
+          '警方抵达一楼后，陈怀民停止了进入503的尝试。账页、林越的证词和23:47的录音都保留下来，真相不再只存在于你的记忆里。',
+        )
+      : evidenceExternalized
+        ? markEnding(
+            state,
+            'escaped_with_evidence',
+            'deadline_survived_with_evidence',
+            '警方抵达时证据已经安全',
+            '警方抵达一楼公共区域。你已经把照片和账页信息交给可信任的人，陈怀民无法再把它们一并带走。',
+          )
+        : markEnding(
+            state,
+            'escaped_no_evidence',
+            'escaped_without_evidence',
+            '你活到了警方到场',
+            '警方抵达后，你终于安全了。包裹不在你手里，也没有第二份账页留在别处，但陈怀民无法再把事实重新拼回去。',
+          );
+    push(completeTruth ? 'ending.truth' : 'ending.escape', {
+      eventType: 'ending_reached',
+      kind: 'ending',
+      actorId: 'system',
+      operation: 'resolve_ending',
+      targetIds: [state.ending ?? 'escaped_no_evidence'],
+      subject: state.ending ?? 'escaped_no_evidence',
+      summary: ending.text,
+      facts: [`ending:${state.ending}`, `ending_reason:${state.endingReason}`],
+      ruleKind: 'ending',
+      riskClass: 'irreversible',
+    });
+  }
+
+  if (state.minute >= DEADLINE_MINUTE && !state.ending) {
+    const lockpickEntry = currentRoute() === 'fortify'
+      && !state.room.front_door.state.barricaded
+      && flags['storylet.chen.lockpick_progress'] === true;
+    const fakePoliceEntry = state.policePhase === 'misled' && state.room.front_door.state.opened;
+    const undefendedEntry = currentRoute() === 'undecided' && !isDoorSecured();
+    const lethalEntry = state.policePhase !== 'arrived' && (lockpickEntry || fakePoliceEntry || undefendedEntry);
+    const safe = !lethalEntry && (currentRoute() !== 'undecided'
+      || Boolean(flags.playerReachedSafety || flags.packageSurrendered || isDoorSecured()));
+
+    if (lethalEntry) {
+      const deathText = lockpickEntry
+        ? '你听见锁舌一点点后退，却始终没有离开或报警。门链被隔门割断后，陈怀民进入房间。此前的试锁和拨锁声已经给过预警。雨声再次响起时，你重新看见了23:00。'
+        : fakePoliceEntry
+          ? '门外自称警察的人无法提供与官方记录一致的接警编号。门打开后，陈怀民不再伪装。此前拒绝提供编号的异常已经给过预警。雨声再次响起时，你重新看见了23:00。'
+          : !state.room.front_door.state.locked && !state.room.front_door.state.chainLocked
+            ? '你一直没有反锁，也没有扣门链。锁芯转动后，陈怀民直接推门进来。此前试锁和最后警告已经发生，这一次他没有再给你离开的时间。雨声再次响起时，你重新看见了23:00。'
+            : '你没有同时完成门锁和门链，也没有离开房间。陈怀民在最后一次警告后获得了进入路径，你仍留在房间里，也没有安全去向。雨声再次响起时，你重新看见了23:00。';
       const ending = markEnding(
         state,
         'death',

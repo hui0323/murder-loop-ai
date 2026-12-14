@@ -282,6 +282,26 @@ async function testUnconfirmedEnvironmentalAbsenceIsRejected() {
   });
   assert.equal(withBatteryCopy.actionNarration?.text, '你保持安静，继续关注周围。');
   assert.ok(withBatteryCopy.warnings.some((warning) => warning.includes('irrelevant phone battery narration')));
+
+  const taintedResolution = structuredClone(value);
+  taintedResolution.playerResult.text = '玩家把功能正常、电量充足的手机移到门边，随后保持安静。';
+  const taintedFallback = await narrateConfirmedTurn(taintedResolution, {
+    narrateAction: async () => ({
+      title: '行动结果',
+      text: '玩家把功能正常、电量充足的手机移到门边。',
+    }),
+  });
+  assert.equal(taintedFallback.actionNarration?.text, '你保持安静并继续观察。');
+  assert.doesNotMatch(taintedFallback.actionNarration?.text ?? '', /电量|电池/);
+
+  const falseSilence = await narrateConfirmedTurn(value, {
+    narrateAction: async () => ({
+      title: '行动结果',
+      text: '你发出了询问，暂时没有新的回复。',
+    }),
+  });
+  assert.equal(falseSilence.actionNarration?.text, '你保持安静，继续关注周围。');
+  assert.ok(falseSilence.warnings.some((warning) => warning.includes('unconfirmed communication silence')));
   console.log('confirmedTurnNarrator: environmental absence and battery copy rejected passed');
 }
 

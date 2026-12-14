@@ -57,6 +57,8 @@ export const env = {
     : 'strict' as const,
   aiSemanticPrefetchEnabled: booleanFlag(process.env.AI_SEMANTIC_PREFETCH_ENABLED, true),
   aiSemanticPrefetchTtlMs: positiveInteger(process.env.AI_SEMANTIC_PREFETCH_TTL_MS, 120_000),
+  aiToolRuntimeEnabled: booleanFlag(process.env.AI_TOOL_RUNTIME_ENABLED, true),
+  aiToolCommitDeadlineMs: positiveInteger(process.env.AI_TOOL_COMMIT_DEADLINE_MS, 45_000),
 };
 
 function positiveInteger(value: string | undefined, fallback: number): number {

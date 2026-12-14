@@ -259,6 +259,8 @@ export interface GameState {
   /** 杀手的物理状态——规则引擎和 AI 据此判断他能做什么 */
   killerStatus: KillerStatus;
   policePhase: PolicePhase;
+  /** Confirmed police arrival time; absent until dispatch is confirmed. */
+  policeEtaMinute?: number;
   linYuePhase: LinYuePhase;
   evidencePhase: EvidencePhase;
   threat: number;

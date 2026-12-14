@@ -66,3 +66,31 @@ export async function completeRoleJson<T>(role: AiRole, system: string, user: un
     modelOverride: config.modelOverride,
   });
 }
+
+export async function completeRoleWithTools(
+  role: AiRole,
+  messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[],
+  tools: OpenAI.Chat.Completions.ChatCompletionTool[],
+  options: {
+    temperature: number;
+    maxTokens?: number;
+    signal?: AbortSignal;
+  },
+): Promise<OpenAI.Chat.Completions.ChatCompletionMessage> {
+  const roleConfig = configForRole(role);
+  const config = configFor(roleConfig.provider, roleConfig.modelOverride);
+  if (!config.apiKey) throw new Error(`No API key configured for ${roleConfig.provider}.`);
+  const client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL });
+  const completion = await client.chat.completions.create({
+    model: config.model,
+    messages,
+    tools,
+    tool_choice: 'auto',
+    parallel_tool_calls: false,
+    temperature: options.temperature,
+    max_tokens: options.maxTokens,
+  }, options.signal ? { signal: options.signal } : undefined);
+  const message = completion.choices[0]?.message;
+  if (!message) throw new Error(`${role} returned no assistant message while using tools.`);
+  return message;
+}

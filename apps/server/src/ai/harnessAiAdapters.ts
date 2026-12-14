@@ -35,6 +35,9 @@ import { createTurnBlackboard, verifyActionPlan } from './turnCoordinator';
 import { formatWorldInfoPromptBlock } from './worldInfoPrompt';
 import { formatConfirmedWorldEventsPromptBlock } from './worldEventPrompt';
 import { createNpcAdapter } from './npc/npcAdapters';
+import { env } from '../env';
+import { narrateWithTools } from '../agent-runtime/narratorAgent';
+import type { ToolCompletion, ToolTraceEntry } from '../agent-runtime/types';
 
 export function normalizeNarrationOptionalFields(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -264,19 +267,50 @@ export async function recommendActionsAi(context: RecommendationContext): Promis
   return parsed.data.actions;
 }
 
-export function createAiHarnessAdapters(): AiAdapters {
+export interface AiHarnessAdapterOptions {
+  toolCompletion?: ToolCompletion;
+  toolRuntimeEnabled?: boolean;
+}
+
+export interface AiHarnessAdapterRuntime {
+  toolRuntimeTraces: ToolTraceEntry[];
+  toolRuntimeWarnings: string[];
+}
+
+export function createAiHarnessAdapters(options: AiHarnessAdapterOptions = {}): AiAdapters & AiHarnessAdapterRuntime {
+  const toolRuntimeTraces: ToolTraceEntry[] = [];
+  const toolRuntimeWarnings: string[] = [];
+  const toolRuntimeEnabled = options.toolRuntimeEnabled ?? env.aiToolRuntimeEnabled;
+
+  const narrate = async (context: NarrationContext, slot: 'action' | 'ambient') => {
+    if (toolRuntimeEnabled) {
+      try {
+        const result = await narrateWithTools(context, slot, options.toolCompletion);
+        toolRuntimeTraces.push(...result.traces);
+        return result.narration;
+      } catch (error) {
+        toolRuntimeWarnings.push(
+          `Narrator tool agent failed; JSON narrator used. ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    }
+    return slot === 'action' ? narrateActionAi(context) : narrateAmbientAi(context);
+  };
+
   return {
     parseAction: (input, state) => parseActionAi(input, state),
     chooseKillerStrategy: (killerContext) => killerStrategyAi(killerContext),
-    narrateAction: (ctx) => narrateActionAi(ctx),
-    narrateAmbient: (ctx) => narrateAmbientAi(ctx),
+    narrateAction: (context) => narrate(context, 'action'),
+    narrateAmbient: (context) => narrate(context, 'ambient'),
     reviewNarration: reviewNarrationAi,
     npcReply: generateNpcReplyAi,
     recommendActions: recommendActionsAi,
     npcAdapter: createNpcAdapter(),
+    toolRuntimeTraces,
+    toolRuntimeWarnings,
   };
 }
 
-export function createAiHarness(options: HarnessOptions = {}) {
-  return createHarness(createAiHarnessAdapters(), options);
+export function createAiHarness(options: HarnessOptions & AiHarnessAdapterOptions = {}) {
+  return createHarness(createAiHarnessAdapters(options), options);
 }

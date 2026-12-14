@@ -2448,3 +2448,41 @@ await testGameSessionRewindAtomicallySwitchesLoop();
 await testNonDeathEndingCanRewindForCompleteTruth();
 testActionPlanVerifierDoesNotRewriteAiOutput();
 testKillerStrategyVerifierDoesNotDowngradeAiOutput();
+
+async function testTurnExecutionReplayDoesNotRepeatCommittedAction() {
+  const app = Fastify();
+  await registerTestHarnessRoute(app, {
+    createAiAdapters: () => ({
+      aiAdapters: {
+        parseAction: async () => resolution.plan,
+        chooseKillerStrategy: async () => resolution.killerStrategy,
+        narrateAction: async () => ({ title: 'Action', text: 'Action complete' }),
+        narrateAmbient: async () => ({ title: 'Message reply', text: 'Message reply' }),
+      },
+    }),
+  });
+  const payload = {
+    operation: 'turn',
+    input: 'reply to Chen',
+    state: baseState,
+    gameSessionId: 'turn-execution-replay',
+    inputStateVersion: 0,
+  };
+  const first = await app.inject({ method: 'POST', url: '/api/harness/turn', payload });
+  const second = await app.inject({ method: 'POST', url: '/api/harness/turn', payload });
+  assert.equal(first.statusCode, 200);
+  assert.equal(second.statusCode, 200, JSON.stringify(second.json()));
+  assert.deepEqual(second.json().storyLog, first.json().storyLog);
+  assert.equal(second.json().outputStateVersion, first.json().outputStateVersion);
+
+  const differentInput = await app.inject({
+    method: 'POST',
+    url: '/api/harness/turn',
+    payload: { ...payload, input: 'do something else' },
+  });
+  assert.equal(differentInput.statusCode, 409);
+  assert.equal(differentInput.json().error, 'state_version_conflict');
+  console.log('harnessTurn: execution replay and version conflict protection passed');
+}
+
+await testTurnExecutionReplayDoesNotRepeatCommittedAction();

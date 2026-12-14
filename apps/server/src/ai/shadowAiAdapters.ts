@@ -225,6 +225,7 @@ function semanticCompilerPrompt(): string {
     ...compoundSpeechPromptLines(),
     'For speech aimed at whoever may be near an accessible place, do not invent a named NPC. Use channel="local_voice", recipientIds=[], and situatedAudience with accessible anchorEntityIds plus a grounded description. The action targetIds must equal those anchorEntityIds.',
     'targetIds must contain every accessible entity whose state or location the action changes. Physical target IDs must come from playerContext.accessibleEntityIds; communication recipients must come from playerContext.activeCommunicationActorIds.',
+    'For an external AI assistant such as 豆包, AI助手, 手机助手 or 智能助手, use recipient/target external_assistant. It is an external service, not an NPC. Opening the app is part of its communicate action; do not emit a separate act merely for opening it.',
     'method describes technique only and must never be the only place where a state-changing entity appears.',
     'Every secure_entry action must include "front_door" in targetIds. Barricading with chair must use operation="secure_entry" and targetIds=["front_door","chair"]. Never encode furniture barricading as use_item.',
     'For sequential "lock, then barricade" input, emit two secure_entry actions in source order. The barricade action depends on the lock action and includes both front_door and the furniture entity in targetIds.',

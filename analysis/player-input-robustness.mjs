@@ -50,7 +50,7 @@ const cases = [
     input: '我刷一会儿小红书，看看有没有人提到这栋公寓',
     check(body) {
       const text = actionText(body);
-      return /网友|帖子|有人提到|有人讨论/.test(text) && !/没有|未发现|没找到/.test(text)
+      return /网友|帖子|有人提到|有人讨论/.test(text) && !/没有|未发现|没找到|没看到|无人/.test(text)
         ? ['social media information appeared without a grounded source']
         : [];
     },

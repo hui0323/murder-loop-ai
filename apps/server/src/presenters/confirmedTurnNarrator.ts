@@ -194,6 +194,13 @@ function actionNarrationGroundingIssues(
   if (hasVisibleAmbientEvent && claimsEnvironmentalAbsence && !confirmsInspectionAbsence) {
     issues.push('unconfirmed environmental absence');
   }
+  const hasVisibleCommunicationReply = resolution.killerResult.events.some((event) => (
+    event.kind === 'message' && event.visibility === 'player'
+  ));
+  const claimsCommunicationSilence = /没有新的回复|暂时没有[^。！？\n]{0,8}(回应|回复)|没有[^。！？\n]{0,8}(回应|回复)/.test(text);
+  if (hasVisibleCommunicationReply && claimsCommunicationSilence) {
+    issues.push('unconfirmed communication silence');
+  }
   if (/电量|电池|剩余.{0,4}%|百分之.{0,4}电/.test(text)) {
     issues.push('irrelevant phone battery narration');
   }
@@ -228,7 +235,9 @@ function actionTargetLabel(target?: string) {
 function confirmedActionFallback(resolution: TurnResolution): Narration {
   const plan = resolution.plan;
   const packageContentsRevealed = packageContentsWereRevealed(resolution);
-  if (!packageContentsRevealed && isChineseUiText(resolution.playerResult.text)) {
+  if (!packageContentsRevealed
+    && isChineseUiText(resolution.playerResult.text)
+    && !/电量|电池|剩余.{0,4}%|百分之.{0,4}电/.test(resolution.playerResult.text)) {
     return {
       title: '行动结果',
       text: resolution.playerResult.text,
