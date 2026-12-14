@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "dev": "concurrently -n server,web -c magenta,cyan \"npm run dev:server\" \"npm run dev:web\"",
-    "dev:web": "npm run dev -w @murder-loop-ai/web",
+    "dev:web": "npm run dev -w @murder-loop-ai/web -- --port 7100",
     "dev:server": "npm run dev -w @murder-loop-ai/server",
     "build": "npm run build -ws --if-present",
     "typecheck": "npm run typecheck -ws --if-present",

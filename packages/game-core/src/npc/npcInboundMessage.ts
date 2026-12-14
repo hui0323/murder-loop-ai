@@ -57,6 +57,7 @@ function isConfirmedDelivery(
   return eventTargetsSpeaker(event, speaker)
     && (
       event.eventType === 'message_delivered'
+      || event.eventType === 'communication_emitted'
       || event.eventType === 'asset_transferred'
       || event.eventType === 'photo_sent_to_linyue'
     );
@@ -150,9 +151,12 @@ export function buildNpcInboundMessages(
       .map((action) => action.id);
     const photoCommunicationActionIds = communicationActions
       .filter((action) => (
-        action.communication?.attachmentIds.includes('package_photo')
-        || mentionsPackagePhoto(
-          `${action.communication?.content ?? ''} ${action.raw} ${action.method ?? ''}`,
+        action.contactChannel !== 'doorstep'
+        && (
+          action.communication?.attachmentIds.includes('package_photo')
+          || mentionsPackagePhoto(
+            `${action.communication?.content ?? ''} ${action.raw} ${action.method ?? ''}`,
+          )
         )
       ))
       .map((action) => action.id);

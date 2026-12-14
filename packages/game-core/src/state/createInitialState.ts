@@ -6,6 +6,7 @@ export function createInitialGameState(): GameState {
   return {
     run: 1,
     minute: START_MINUTE,
+    route: 'undecided',
     phase: 'loop_started',
     killerPhase: 'confirming_package',
     killerStatus: 'alive',
@@ -66,12 +67,13 @@ export function createInitialGameState(): GameState {
     ending: null,
     endingReason: null,
     score: null,
-    phoneBattery: 61,
+    phoneBattery: 100,
     phoneFunctional: true,
     reviveProtectionTurns: 0,
     activatedKnowledge: [],
     currentRunKnowledge: [],
     discoveredClueIds: [],
+    storyFlags: {},
   };
 }
 

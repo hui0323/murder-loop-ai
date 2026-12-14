@@ -70,6 +70,7 @@ export function coerceGameState(rawState: unknown): GameState {
     phoneBattery: raw.phoneBattery ?? ((raw.room?.phone?.state?.battery as number | undefined) ?? fallback.phoneBattery),
     phoneFunctional: raw.phoneFunctional ?? fallback.phoneFunctional,
     endingReason: raw.endingReason ?? fallback.endingReason,
+    route: raw.route ?? fallback.route,
     activatedKnowledge: Array.isArray(raw.activatedKnowledge)
       ? structuredClone(raw.activatedKnowledge)
       : fallback.activatedKnowledge,

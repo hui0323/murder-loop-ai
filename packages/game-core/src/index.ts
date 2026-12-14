@@ -14,6 +14,8 @@ export * from './scoring/scoreRun';
 export * from './loop/resolveTurn';
 export * from './storyNodes/resolveStoryNode';
 export * from './storyNodes/storyNodeTypes';
+export * from './storyNodes/simplifiedStorylets';
+export * from './storyNodes/simplifiedGuidance';
 export * from './npc/fallbackNpc';
 export * from './npc/npcInboundMessage';
 export * from './ambient/advanceAmbientTurn';

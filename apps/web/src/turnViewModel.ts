@@ -69,6 +69,12 @@ function playerFacingTurnError(error: unknown): string {
     if (error.status === 503 || error.code === 'ai_first_turn_rejected') {
       return '行动解析暂时失败，本次行动没有写入循环。';
     }
+    if (error.code === 'state_version_conflict') {
+      return '游戏进度已同步，请重新提交行动。';
+    }
+    if (error.status === 500) {
+      return '服务暂时异常，请稍后重试。';
+    }
   }
   return '后端暂时没有回应，行动未写入循环。';
 }

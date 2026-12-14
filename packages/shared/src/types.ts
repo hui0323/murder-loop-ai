@@ -73,6 +73,8 @@ export type EvidencePhase =
 
 export type StoryTone = 'neutral' | 'memory' | 'clue' | 'threat' | 'death' | 'win' | 'system';
 export type StoryChannel = 'ambient' | 'action' | 'memory' | 'system';
+export type NarrationChannel = 'phone' | 'doorstep' | 'room';
+export type StoryRoute = 'undecided' | 'fortify' | 'leave' | 'surrender';
 
 export type EndingId =
   | 'death'
@@ -142,6 +144,7 @@ export interface StoryLogEntry {
   text: string;
   tone: StoryTone;
   channel?: StoryChannel;
+  presentationChannel?: NarrationChannel;
   isAiNarration?: boolean;
 }
 
@@ -250,6 +253,7 @@ export interface PlayerCondition {
 export interface GameState {
   run: number;
   minute: number;
+  route?: StoryRoute;
   phase: GamePhase;
   killerPhase: KillerPhase;
   /** 杀手的物理状态——规则引擎和 AI 据此判断他能做什么 */
@@ -293,6 +297,8 @@ export interface GameState {
   currentRunKnowledge: PlayerKnowledge[];
   /** v3: 跨循环已发现的线索 ID */
   discoveredClueIds: string[];
+  /** Loop-scoped flags written only by deterministic storylets and rules. */
+  storyFlags?: Record<string, boolean>;
 }
 
 export interface RuleEvent {
@@ -301,6 +307,8 @@ export interface RuleEvent {
   summary: string;
   sensoryHints: string[];
   visibility: 'player' | 'killer' | 'hidden';
+  channel?: NarrationChannel;
+  npcReply?: boolean;
 }
 
 export interface RuleResult {
@@ -417,6 +425,7 @@ export interface KillerStrategy {
 export interface Narration {
   title: string;
   text: string;
+  channel?: NarrationChannel;
   /** AI 可直接声明本回合已进入某个明确结局 */
   ending?: EndingId;
   /** AI 判断：这一叙事是否意味着玩家死亡 */
@@ -452,6 +461,7 @@ export interface TurnResolution {
   narration: Narration;
   actionNarration?: Narration;
   ambientNarration?: Narration;
+  eventNarrations?: Narration[];
   npcReply?: NpcReply | null;
   recommendedActions?: RecommendedAction[];
   worldTickTrace?: WorldEvent[];

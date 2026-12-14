@@ -8,6 +8,8 @@ export interface HarnessTurnResponse extends Partial<FrontendGameState> {
   gameSessionId?: string;
   inputStateVersion?: number;
   outputStateVersion?: number;
+  authoritativeStateVersion?: number;
+  authoritativeLoopId?: string;
   coreState?: unknown;
   storyLog?: FrontendGameState['storyLog'];
   deduction?: DeductionResult;

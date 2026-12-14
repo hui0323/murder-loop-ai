@@ -36,6 +36,20 @@ import { formatWorldInfoPromptBlock } from './worldInfoPrompt';
 import { formatConfirmedWorldEventsPromptBlock } from './worldEventPrompt';
 import { createNpcAdapter } from './npc/npcAdapters';
 
+export function normalizeNarrationOptionalFields(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const normalized = { ...(value as Record<string, unknown>) };
+  // A malformed optional clue must not discard otherwise valid, confirmed narration.
+  // Narrator clues have no state authority in the confirmed-turn presentation path.
+  if (
+    normalized.clue !== undefined
+    && !NarrationSchema.shape.clue.safeParse(normalized.clue).success
+  ) {
+    delete normalized.clue;
+  }
+  return normalized;
+}
+
 function buildProjectedKillerPlotContext(context: KillerContext): string {
   const visible = context.visibleState;
   const recentTitles = visible.recentKillerActions.map((entry) => entry.title).join(' / ');
@@ -108,12 +122,18 @@ async function narrateActionAi(context: NarrationContext): Promise<Narration> {
   const ai = await completeRoleJson('narrator', system,
     { narrationContext: context }, { temperature: 0.35 });
   if (!ai) throw new Error('action narration AI returned null');
-  const parsed = NarrationSchema.safeParse(ai);
+  const parsed = NarrationSchema.safeParse(normalizeNarrationOptionalFields(ai));
   if (!parsed.success) throw new Error(`action narration: ${parsed.error.message}`);
   return parsed.data;
 }
 
 async function narrateAmbientAi(context: NarrationContext): Promise<Narration> {
+  const hasConfirmedAmbientFacts = context.confirmedFacts.some((fact) => (
+    (fact.origin === 'killer' || fact.origin === 'world')
+    && fact.summary.trim().length > 0
+  ));
+  if (!hasConfirmedAmbientFacts) return { title: '', text: '' };
+
   const state = context.stateSnapshot;
   const allowedTimeLabels = [minuteLabel(context.minute)];
   const ambientContext = [
@@ -122,7 +142,7 @@ async function narrateAmbientAi(context: NarrationContext): Promise<Narration> {
     state.killerStatus === 'dead' ? '外部世界正在失去控制者的痕迹——楼道声控灯再没人去触发，门缝下不再有影子移动。' : '',
     state.killerStatus === 'injured' ? '地板上有血迹/挣扎痕迹，楼道里的动静变得不稳定。' : '',
     state.killerStatus === 'fled' ? '楼梯间传来仓促撤离的痕迹——急促的脚步、被撞翻的东西。' : '',
-    `手机：${state.phoneFunctional ? `电量${state.phoneBattery}分钟` : '已关机，屏幕最后一次闪烁后彻底黑了下去'}`,
+    `手机：${state.phoneFunctional ? '可用' : '无法使用'}`,
   ].filter(Boolean).join(' ');
 
   const system = [
@@ -138,7 +158,7 @@ async function narrateAmbientAi(context: NarrationContext): Promise<Narration> {
     '   injured → 写混乱：血迹、不稳的动静、挣扎痕迹',
     '   dead → 写突然的安静和控制者的缺席：没人再去触发的声控灯、停在某个位置的影子',
     '   fled → 写仓促撤离的痕迹：脚步声向下远去、撞翻的垃圾桶',
-    '4. 手机没电时 → 写孤立感："屏幕最后一次闪烁后彻底黑了下去"',
+    '4. 手机只有在已确认损坏或不可用时才写通讯中断；不得被动消耗电量，也不得把电量与死亡关联。',
     '5. 【绝对禁止】不要写电表箱、供电中断、灯光闪烁、电压不稳。这些已经用过太多次了。',
     '   找新的环境事件：水管声、隔壁动静、楼下对讲机、窗外车灯、手机信号干扰、对讲机杂音...',
     '6. 最后一句留钩子。让玩家想知道接下来会怎样。',
@@ -155,7 +175,7 @@ async function narrateAmbientAi(context: NarrationContext): Promise<Narration> {
   const ai = await completeRoleJson('narrator', system,
     { narrationContext: context }, { temperature: 0.85 });
   if (!ai) throw new Error('ambient narration AI returned null');
-  const parsed = NarrationSchema.safeParse(ai);
+  const parsed = NarrationSchema.safeParse(normalizeNarrationOptionalFields(ai));
   if (!parsed.success) throw new Error(`ambient narration: ${parsed.error.message}`);
   return parsed.data;
 }
@@ -205,7 +225,8 @@ export async function generateNpcReplyAi(
       '你是《23:47》的 NPC 回复 AI。只写当前 speaker 的即时回复，不写旁白，不推进环境，不改 GameState。',
       '你必须基于 visibleContext 和 inboundMessage 回复。不要使用它们之外的信息。',
       'speaker=linyue 时，林越只能知道玩家主动发给他的内容、他自己的位置和他的既有身份经验。',
-      '林越收到包裹照片时，可以说“先别拆包裹/保存照片/看寄件信息”，但不能说“别开门/别靠门缝/门外有人/警察真假”，除非 visibleContext.canReference.doorActivity 或 visibleContext.canReference.policeReport 支持。',
+      '林越收到包裹照片时，可以说“保存照片/看寄件信息”，但不能假定知道玩家没有告诉过他的拆包、开门或门外行动。给相关建议时必须使用“如果还没拆，先别拆”这类条件句，不能把未告知行为写成既定事实。',
+      '除非 visibleContext.canReference.doorActivity 或 visibleContext.canReference.policeReport 支持，否则不能说“别开门/别靠门缝/门外有人/警察真假”。',
       'speaker=police_dispatch 时，只写接线员基于报警通话可知道的安全指令。',
       'speaker=chen_huaimin 时，只写陈怀民能观察、收到、监听、内线告知或推测到的信息，不得知道林越和警方内部动作。',
       '动作方向必须以 inboundMessage.text 为准：“把包裹给/交给/还给房东”表示玩家正在把包裹交给陈怀民，不是向陈怀民索要包裹。陈怀民的目标是回收包裹，应基于现场语境直接回应，不能把施受关系写反。',

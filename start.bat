@@ -3,7 +3,7 @@ setlocal
 
 cd /d "%~dp0"
 
-set "WEB_URL=http://127.0.0.1:5178"
+set "WEB_URL=http://127.0.0.1:7100"
 set "SERVER_URL=http://127.0.0.1:8788/health"
 
 echo ========================================

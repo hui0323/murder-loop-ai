@@ -44,7 +44,7 @@ async function testChargingTurnKeepsSidebarBatteryAligned() {
   const result = applyPlayerActions(state, plan);
   const sidebar = await SidebarAgent.fallback({ finalState: result.state }) as SidebarPayload;
 
-  assert.equal(result.state.phoneBattery, 40);
+  assert.equal(result.state.phoneBattery, 100, 'charging is not a passive battery resource loop');
   assert.equal(result.state.room.phone.state.battery, result.state.phoneBattery);
   assert.equal(sidebar.phone.battery, result.state.phoneBattery);
 }

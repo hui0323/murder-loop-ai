@@ -16,7 +16,7 @@ export const initialRoomObjects: Record<string, RoomObjectState> = {
   },
   package_old_book: {
     id: 'package_old_book',
-    name: '包裹里的旧书',
+    name: '藏有账页的旧笔记本',
     location: 'package',
     visible: false,
     inspected: false,
@@ -26,7 +26,7 @@ export const initialRoomObjects: Record<string, RoomObjectState> = {
   },
   package_medicine_blister: {
     id: 'package_medicine_blister',
-    name: '包裹里的药板',
+    name: '包裹里的手写账页',
     location: 'package',
     visible: false,
     inspected: false,
@@ -36,7 +36,7 @@ export const initialRoomObjects: Record<string, RoomObjectState> = {
   },
   package_numeric_note: {
     id: 'package_numeric_note',
-    name: '包裹里的数字纸条',
+    name: '圈出23:47的纸条',
     location: 'package',
     visible: false,
     inspected: false,
@@ -79,7 +79,7 @@ export const initialRoomObjects: Record<string, RoomObjectState> = {
     state: {
       muted: false,
       recording: false,
-      battery: 61,
+      battery: 100,
     },
   },
   phone_charger: {

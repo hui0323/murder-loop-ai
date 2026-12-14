@@ -852,11 +852,9 @@ async function testLegacyMainPathExitPublishesAcceptedRecommendations() {
   const actionResult = body.storyLog.find(
     (node: { type: string }) => node.type === 'action_result',
   );
-  assert.deepEqual(actionResult?.recommendedActions, [{
-    id: 'recommendation.accepted',
-    label: '拍摄并保存包裹标签',
-    rationale: '先保存包裹标签的可见信息，可以为后续核对寄件情况保留依据。',
-  }]);
+  assert.ok(actionResult?.recommendedActions.length > 0);
+  assert.ok(actionResult.recommendedActions.every((action: { id: string }) => action.id.startsWith('guide.')));
+  assert.equal(actionResult.recommendedActions[0].id, 'guide.inspect-package');
   await app.close();
 }
 
@@ -935,11 +933,8 @@ async function testCommittedTurnSchedulesDisplayedRecommendationSemantics() {
   assert.equal(scheduled.length, 1);
   assert.equal(scheduled[0].stateVersion, response.json().outputStateVersion);
   assert.equal(scheduled[0].gameSessionId, 'session-prefetch-schedule');
-  assert.deepEqual(scheduled[0].recommendations, [{
-    id: 'recommendation.accepted',
-    label: '拍摄并保存包裹标签',
-    rationale: '先保存包裹标签的可见信息，可以为后续核对寄件情况保留依据。',
-  }]);
+  assert.ok(scheduled[0].recommendations.length > 0);
+  assert.ok(scheduled[0].recommendations.every((action: { id: string }) => action.id.startsWith('guide.')));
   await app.close();
 }
 
@@ -1119,6 +1114,17 @@ async function testLegacyMainPathExitRendersReadOnlyPostCommitNarration() {
     ending: 'death',
     isFatal: true,
   });
+  fixture.prepared.ambient = {
+    title: '楼道动静',
+    text: '门外一声压低的脚步停住。',
+    events: [{
+      kind: 'sound',
+      subject: 'hallway',
+      summary: '门外一声压低的脚步停住。',
+      sensoryHints: ['脚步'],
+      visibility: 'player',
+    }],
+  };
   await registerTestHarnessRoute(app, {
     shadowCoordinator: fixture.shadowCoordinator,
     lowRiskTakeoverService: fixture.lowRiskTakeoverService,
@@ -1147,11 +1153,8 @@ async function testLegacyMainPathExitRendersReadOnlyPostCommitNarration() {
   );
   assert.ok(actionIndex >= 0, 'Narrator action prose should replace the material-only action result');
   assert.ok(ambientIndex > actionIndex, 'ambient narration should follow the action result and its recommendations');
-  assert.deepEqual(body.storyLog[actionIndex].recommendedActions, [{
-    id: 'recommendation.accepted',
-    label: '拍摄并保存包裹标签',
-    rationale: '先保存包裹标签的可见信息，可以为后续核对寄件情况保留依据。',
-  }]);
+  assert.ok(body.storyLog[actionIndex].recommendedActions.length > 0);
+  assert.ok(body.storyLog[actionIndex].recommendedActions.every((action: { id: string }) => action.id.startsWith('guide.')));
   assert.equal(
     body.coreState.log.some((entry: { text: string }) => entry.text.includes('锁舌滑进锁孔')),
     false,
@@ -2139,6 +2142,7 @@ async function testGameSessionRejectsStaleVersionAndIgnoresReplacementState() {
   assert.equal(stale.statusCode, 409);
   assert.equal(stale.json().error, 'state_version_conflict');
   assert.equal(stale.json().authoritativeStateVersion, 1);
+  assert.equal(stale.json().coreState.minute, baseState.minute + 1, 'conflict responses must expose authoritative state for recovery');
   assert.deepEqual(parserMinutes, [baseState.minute], 'stale work must be rejected before invoking AI');
 
   const current = await app.inject({
@@ -2307,6 +2311,50 @@ async function testGameSessionRewindAtomicallySwitchesLoop() {
   await app.close();
 }
 
+async function testNonDeathEndingCanRewindForCompleteTruth() {
+  const app = Fastify({ logger: false });
+  await registerTestHarnessRoute(app, {});
+  const survivedState: GameState = {
+    ...structuredClone(baseState),
+    phase: 'survived',
+    ending: 'escaped_with_evidence',
+    endingReason: 'deadline_survived_with_evidence',
+  };
+  const response = await app.inject({
+    method: 'POST',
+    url: '/api/harness/turn',
+    payload: {
+      operation: 'reset_loop',
+      input: '',
+      state: survivedState,
+      gameSessionId: 'route-ending-rewind',
+      inputStateVersion: 0,
+    },
+  });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().coreState.run, survivedState.run + 1);
+  assert.equal(response.json().coreState.ending, null);
+  assert.equal(response.json().coreState.route, 'undecided');
+
+  const truthResponse = await app.inject({
+    method: 'POST',
+    url: '/api/harness/turn',
+    payload: {
+      operation: 'reset_loop',
+      input: '',
+      state: {
+        ...survivedState,
+        endingReason: 'police_arrived_with_evidence',
+      },
+      gameSessionId: 'route-truth-no-rewind',
+      inputStateVersion: 0,
+    },
+  });
+  assert.equal(truthResponse.statusCode, 409);
+  assert.equal(truthResponse.json().error, 'loop_reset_not_allowed');
+  await app.close();
+}
+
 function testActionPlanVerifierDoesNotRewriteAiOutput() {
   const plan: ActionPlan = {
     id: 'bad-ai-plan',
@@ -2397,5 +2445,6 @@ await testNarrationClueIsRejectedWhenVisibleTextDoesNotExplicitlyMentionIt();
 await testContradictoryPaperNoteCluesAreDeduped();
 await testGameSessionRejectsStaleVersionAndIgnoresReplacementState();
 await testGameSessionRewindAtomicallySwitchesLoop();
+await testNonDeathEndingCanRewindForCompleteTruth();
 testActionPlanVerifierDoesNotRewriteAiOutput();
 testKillerStrategyVerifierDoesNotDowngradeAiOutput();

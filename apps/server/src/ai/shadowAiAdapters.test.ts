@@ -111,7 +111,7 @@ assert(
 );
 assert(
   calls[0].system.includes(
-    'Canonical executable operation IDs: inspect, photograph, communicate, secure_entry, pick_up, use_item, wait, act.',
+    'Canonical executable operation IDs: inspect, photograph, record, communicate, secure_entry, pick_up, use_item, wait, act.',
   ),
   'Semantic Compiler prompt must align operation IDs with the generic local reducer vocabulary.',
 );

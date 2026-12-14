@@ -54,7 +54,7 @@ export function buildNarrationContext(playerResult: RuleResult, killerResult: Ru
   const playerSituation = [
     state.playerHolding ? `手持${state.playerHolding}` : '空手',
     state.room.front_door.state.opened ? '门开着' : state.room.front_door.state.barricaded ? '门已堵住' : '门关着',
-    state.phoneFunctional ? `手机电量${state.phoneBattery}分钟` : '手机已关机',
+    state.phoneFunctional ? '手机可用' : '手机无法使用',
     state.player.injury !== 'none' ? `身体状况：${state.player.injury}` : '',
   ].filter(Boolean).join('，');
 

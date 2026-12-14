@@ -6,11 +6,12 @@ import {
   sanitizeNarration,
   type AiAdapters,
 } from '@murder-loop-ai/game-core';
-import type { ActionPlan, Narration, NpcReply, TurnResolution } from '@murder-loop-ai/shared';
+import type { ActionPlan, Narration, NarrationContext, NpcReply, TurnResolution } from '@murder-loop-ai/shared';
 
 export interface ConfirmedTurnNarration {
   actionNarration?: Narration;
   ambientNarration?: Narration;
+  eventNarrations?: Narration[];
   npcReply?: NpcReply;
   warnings: string[];
 }
@@ -38,6 +39,48 @@ function presentationOnlyNarration(narration: Narration): Narration {
 
 function normalized(text: string) {
   return text.toLowerCase().replace(/\s+/g, '');
+}
+
+function projectNarrationContext(
+  context: NarrationContext,
+  resolution: TurnResolution,
+  slot: 'action' | 'ambient',
+): NarrationContext {
+  const worldEvents = context.confirmedWorldEvents ?? [];
+  const actionWorldEventIds = new Set(
+    worldEvents
+      .filter((event) => event.actors.includes('player'))
+      .map((event) => event.id),
+  );
+  const isAction = slot === 'action';
+
+  return {
+    ...context,
+    events: (isAction ? resolution.playerResult.events : resolution.killerResult.events)
+      .filter((event) => event.visibility !== 'hidden'),
+    confirmedFacts: context.confirmedFacts.filter((fact) => {
+      if (isAction) {
+        return fact.origin === 'player'
+          || fact.origin === 'rule'
+          || (fact.origin === 'world' && actionWorldEventIds.has(fact.id));
+      }
+      return fact.origin === 'killer'
+        || (fact.origin === 'world' && !actionWorldEventIds.has(fact.id));
+    }),
+    confirmedWorldEvents: worldEvents.filter((event) => (
+      isAction ? actionWorldEventIds.has(event.id) : !actionWorldEventIds.has(event.id)
+    )),
+    stateSnapshot: isAction
+      ? { ...context.stateSnapshot, clues: [] }
+      : context.stateSnapshot,
+    knownClueTitles: isAction ? [] : context.knownClueTitles,
+    forbiddenFacts: [
+      ...context.forbiddenFacts,
+      isAction
+        ? '行动通道只叙述玩家行动及其直接结果，不得叙述独立的环境或 NPC 事件；缺少环境事实不代表环境安静或没有变化。'
+        : '环境通道只叙述独立的环境或 NPC 事件，不得复述玩家行动。',
+    ],
+  };
 }
 
 function packageContentsWereRevealed(resolution: TurnResolution): boolean {
@@ -68,9 +111,9 @@ function actionNarrationGroundingIssues(
   const issues: string[] = [];
   const coverageRules: Partial<Record<ActionPlan['actions'][number]['intent'], RegExp>> = {
     preserve_evidence: /拍|照片|影像|photo|photograph|picture/,
-    communicate: /发|发送|传给|消息|短信|联系|送达|sent|send|message|contact|deliver/,
+    communicate: /发|发送|传给|消息|短信|联系|送达|说|问|告诉|开口|喊|质问|回复|sent|send|message|contact|deliver/,
     secure_entry: /锁|门链|插销|加固|堵门|抵住|deadbolt|lock|chain|barricad|block/,
-    inspect: /检查|查看|观察|翻找|inspect|check|examin|look/,
+    inspect: /检查|查看|观察|翻找|打开|拆开|翻开|确认|核对|inspect|check|examin|look/,
     wait: /等|等待|倾听|保持|wait|listen/,
     pick_up: /拿|捡|拾|pick/,
     use_item: /使用|连接|插上|加固|use|connect|plug/,
@@ -94,9 +137,9 @@ function actionNarrationGroundingIssues(
         window: /窗户|窗锁/,
         front_door: /入户门|房门|门锁|门链/,
         package: /包裹/,
-        package_old_book: /旧书|夹层/,
-        package_medicine_blister: /药板|药片|铝箔/,
-        package_numeric_note: /数字纸条|数字|纸条/,
+        package_old_book: /旧书|旧笔记本|夹层/,
+        package_medicine_blister: /账页|账本|手写记录/,
+        package_numeric_note: /23:47|数字纸条|数字|纸条/,
       };
       const targetRule = action.target ? targetCoverage[action.target] : undefined;
       if (targetRule && !targetRule.test(text)) {
@@ -136,9 +179,23 @@ function actionNarrationGroundingIssues(
   }
   if (
     packageContentsWereRevealed(resolution)
-    && (!/旧书/.test(text) || !/药盒|药板|药片/.test(text) || !/纸条/.test(text))
+    && (!/旧书|旧笔记本/.test(text) || !/账页/.test(text) || !/23:47|纸条/.test(text))
   ) {
     issues.push('missing confirmed package contents');
+  }
+
+  const hasVisibleAmbientEvent = resolution.killerResult.events.some((event) => (
+    event.visibility === 'player' && event.summary.trim().length > 0
+  ));
+  const confirmsInspectionAbsence = resolution.playerResult.events.some((event) => (
+    /没有.*异常|没有.*动静|未发现|没有藏人/.test(event.summary)
+  ));
+  const claimsEnvironmentalAbsence = /(门外|屋内|房间|四周|周围|环境|一切)[^。！？\n]{0,20}(没有|并无|未见|未发现)[^。！？\n]{0,12}(动静|声响|异常|变化)|一切[^。！？\n]{0,12}(安静|原样)/.test(text);
+  if (hasVisibleAmbientEvent && claimsEnvironmentalAbsence && !confirmsInspectionAbsence) {
+    issues.push('unconfirmed environmental absence');
+  }
+  if (/电量|电池|剩余.{0,4}%|百分之.{0,4}电/.test(text)) {
+    issues.push('irrelevant phone battery narration');
   }
   return issues;
 }
@@ -146,9 +203,9 @@ function actionNarrationGroundingIssues(
 function actionTargetLabel(target?: string) {
   const labels: Record<string, string> = {
     package: '包裹',
-    package_old_book: '包裹里的旧书',
-    package_medicine_blister: '包裹里的药板',
-    package_numeric_note: '包裹里的数字纸条',
+    package_old_book: '藏有账页的旧笔记本',
+    package_medicine_blister: '包裹里的手写账页',
+    package_numeric_note: '圈出23:47的纸条',
     front_door: '门',
     window: '窗户',
     bed: '床底',
@@ -177,7 +234,15 @@ function confirmedActionFallback(resolution: TurnResolution): Narration {
       text: resolution.playerResult.text,
     };
   }
-  const parts = plan.actions.map((action) => {
+  const actionsToNarrate = plan.actions.filter((action, index) => {
+    const next = plan.actions[index + 1];
+    return !(
+      action.intent === 'act'
+      && next?.intent === 'inspect'
+      && next.target === action.target
+    );
+  });
+  const parts = actionsToNarrate.map((action) => {
     const target = actionTargetLabel(action.target);
     if (action.intent === 'preserve_evidence') {
       return action.target === 'package'
@@ -190,7 +255,7 @@ function confirmedActionFallback(resolution: TurnResolution): Narration {
     if (action.intent === 'secure_entry') return `你锁好并加固了${target}`;
     if (action.intent === 'inspect') {
       if (action.target === 'package' && packageContentsRevealed) {
-        return '你打开并检查了包裹。纸箱里有一本被掏空的旧书、一块只剩部分药片的药板和一张数字纸条；模糊的“5-03 / 503”收件标记说明它可能不是你的。你获得了线索“包裹里的异常物品”';
+        return '你打开并检查了包裹。面单上的收件人是李汶涛，旧笔记本夹层里藏着房号、金额和交接时间，其中“503，23:47”被圈了两次。你获得了线索“包裹里的账页”';
       }
       if (action.target === 'bed') return '你检查了床底，没有发现可疑物品或新的线索';
       if (action.target === 'closet') return '你检查了衣柜，没有发现可疑物品或新的线索';
@@ -232,6 +297,30 @@ async function runConfirmedNpcReply(
   const message = buildNpcInboundMessages(resolution.plan, domainEvents)
     .find((candidate) => candidate.deliveryConfirmed);
   if (!message) return { warnings: [] };
+
+  const confirmedStoryletReply = [...resolution.killerResult.events]
+    .reverse()
+    .find((event) => (
+      event.kind === 'message'
+      && event.npcReply === true
+      && event.visibility === 'player'
+      && ((message.speaker === 'linyue' && event.subject === 'lin_yue')
+        || (message.speaker === 'chen_huaimin' && event.subject === 'chen_huaimin')
+        || (message.speaker === 'police_dispatch' && event.subject === 'police_dispatch'))
+    ));
+  if (confirmedStoryletReply) {
+    return {
+      reply: {
+        speaker: message.speaker,
+        text: confirmedStoryletReply.summary,
+        intent: 'confirmed_storylet_reply',
+        riskWarning: '',
+        suggestedExternalAction: '',
+        observedAssetIds: message.attachments.map((attachment) => attachment.id),
+      },
+      warnings: [],
+    };
+  }
 
   if (!adapters.npcReply) {
     return {
@@ -344,9 +433,24 @@ export async function narrateConfirmedTurn(
     playerResult: resolution.playerResult,
     killerResult: resolution.killerResult,
   });
+  const actionContext = projectNarrationContext(context, resolution, 'action');
+  const ambientContext = projectNarrationContext(context, resolution, 'ambient');
+  const hasConfirmedAmbientFacts = ambientContext.confirmedFacts.some((fact) => (
+    fact.summary.trim().length > 0
+    && !/没有新的高风险状态变化|没有新的危险变化/.test(fact.summary)
+  ));
+  const useAuthoredStoryletText = resolution.killerStrategy.type === 'simplified_storylet_result'
+    && Boolean(resolution.ambientNarration?.text.trim());
   const [action, ambient, npc] = await Promise.all([
-    runNarratorSlot('actionNarration', adapters.narrateAction ?? adapters.narrate, context),
-    runNarratorSlot('ambientNarration', adapters.narrateAmbient ?? adapters.narrate, context),
+    runNarratorSlot('actionNarration', adapters.narrateAction ?? adapters.narrate, actionContext),
+    useAuthoredStoryletText
+      ? Promise.resolve({
+          narration: presentationOnlyNarration(resolution.ambientNarration!),
+          warnings: [],
+        })
+      : hasConfirmedAmbientFacts
+        ? runNarratorSlot('ambientNarration', adapters.narrateAmbient ?? adapters.narrate, ambientContext)
+        : Promise.resolve({ narration: undefined, warnings: [] }),
     runConfirmedNpcReply(resolution, adapters),
   ]);
 
@@ -360,7 +464,7 @@ export async function narrateConfirmedTurn(
       actionNarration = confirmedActionFallback(resolution);
     }
   }
-  if (npc.reply) {
+  if (npc.reply && !ambient.narration?.text.includes(npc.reply.text)) {
     actionNarration = appendNpcReply(
       actionNarration ?? presentationOnlyNarration(resolution.actionNarration ?? resolution.narration),
       npc.reply,
@@ -370,6 +474,7 @@ export async function narrateConfirmedTurn(
   return {
     actionNarration,
     ambientNarration: ambient.narration,
+    eventNarrations: useAuthoredStoryletText ? resolution.eventNarrations : undefined,
     npcReply: npc.reply,
     warnings: [...action.warnings, ...ambient.warnings, ...npc.warnings],
   };

@@ -69,7 +69,7 @@ function threatLabel(level: number): string {
 function roomItemIcon(item: string, state: Record<string, unknown>): string {
   if (item === 'front_door') return state.barricaded ? '🚪🔒' : state.locked ? '🚪' : '🚪⚠️';
   if (item === 'window') return state.opened ? '🪟⚠️' : state.locked ? '🪟🔒' : '🪟';
-  if (item === 'phone') return state.recording ? '📱🔴' : state.battery !== undefined && (state.battery as number) < 20 ? '📱🔋' : '📱';
+  if (item === 'phone') return state.recording ? '📱🔴' : '📱';
   if (item === 'package') return state.opened ? '📦✅' : state.photographed ? '📦📸' : '📦';
   if (item === 'chair') return state.movedToDoor ? '🪑🚪' : '🪑';
   return '📌';

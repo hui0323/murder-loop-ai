@@ -20,17 +20,20 @@ export function buildConfirmedAiFirstResolution(input: {
   const ambientEventIds = new Set(
     [...input.publishedEventIds].filter((eventId) => !preparedEventIds.has(eventId)),
   );
-  const confirmedOutcomeText = input.displayFragments
+  const downstreamOutcomeText = input.displayFragments
     .filter((fragment) => fragment.eventRefs.some((eventId) => ambientEventIds.has(eventId)))
     .map((fragment) => fragment.text)
     .join(' ');
+  const confirmedOutcomeText = [input.prepared.ambient?.text, downstreamOutcomeText]
+    .filter((text) => Boolean(text?.trim()))
+    .join('\n\n');
   const actionNarration: Narration = {
     title: input.prepared.playerResult.title,
     text: input.prepared.playerResult.text,
   };
   const ambientNarration: Narration = {
-    title: confirmedOutcomeText ? '环境变化已确认' : '暂时没有新的危险变化',
-    text: confirmedOutcomeText || '本回合没有新的高风险状态变化通过规则校验。',
+    title: input.prepared.ambient?.title ?? (confirmedOutcomeText ? '环境变化已确认' : ''),
+    text: confirmedOutcomeText,
   };
 
   return {
@@ -38,7 +41,7 @@ export function buildConfirmedAiFirstResolution(input: {
     playerResult: { ...input.prepared.playerResult, state: input.state },
     killerStrategy: {
       id: `phase6.${input.prepared.envelope.turnId}`,
-      type: 'confirmed_shadow_result',
+      type: input.prepared.ambient?.authoredByStorylet ? 'simplified_storylet_result' : 'confirmed_shadow_result',
       title: ambientNarration.title,
       rationale: '仅采用已经通过规则校验的事件，不执行旧版状态路径。',
       visibleToPlayer: confirmedOutcomeText.length > 0,
@@ -55,20 +58,28 @@ export function buildConfirmedAiFirstResolution(input: {
       addedClues: [],
       timePassed: 0,
       threatDelta: 0,
-      events: confirmedOutcomeText
-        ? [{
-            kind: 'state_change',
-            subject: 'world',
-            summary: confirmedOutcomeText,
-            sensoryHints: [],
-            visibility: 'player',
-          }]
-        : [],
+      events: [
+        ...(input.prepared.ambient?.events ?? []),
+        ...(downstreamOutcomeText
+          ? [{
+              kind: 'state_change' as const,
+              subject: 'world',
+              summary: downstreamOutcomeText,
+              sensoryHints: [],
+              visibility: 'player' as const,
+            }]
+          : []),
+      ],
       state: input.state,
     },
     narration: actionNarration,
     actionNarration,
     ambientNarration,
+    eventNarrations: input.prepared.ambient?.segments?.map((segment) => ({
+      title: segment.title,
+      text: segment.text,
+      channel: segment.channel,
+    })),
     npcReply: null,
     recommendedActions: input.recommendedActions,
     worldTickTrace: [],

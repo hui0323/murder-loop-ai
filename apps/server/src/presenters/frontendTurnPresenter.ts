@@ -237,9 +237,12 @@ export function applyConfirmedTurnNarration(
     timestamp: string;
     actionNarration?: { text: string };
     ambientNarration?: { text: string };
+    eventNarrations?: Array<{ title: string; text: string; channel?: 'phone' | 'doorstep' | 'room' }>;
   },
 ): FrontendStoryNode[] {
-  const presented = input.ambientNarration
+  const eventNarrations = input.eventNarrations?.filter((narration) => narration.text.trim()) ?? [];
+  const hasAmbientNarration = eventNarrations.length > 0 || Boolean(input.ambientNarration?.text.trim());
+  const presented = hasAmbientNarration
     ? nodes.filter((node) => node.type !== 'narrative')
     : [...nodes];
   let actionIndex = -1;
@@ -256,7 +259,16 @@ export function applyConfirmedTurnNarration(
       content: input.actionNarration.text,
     };
   }
-  if (input.ambientNarration) {
+  if (eventNarrations.length > 0) {
+    for (const [index, narration] of eventNarrations.entries()) {
+      presented.push({
+        id: `narration-${narration.channel ?? 'ambient'}-${input.turnId}-${index}`,
+        type: 'narrative',
+        content: `【${narration.title}】${narration.text}`,
+        timestamp: input.timestamp,
+      });
+    }
+  } else if (hasAmbientNarration && input.ambientNarration) {
     presented.push({
       id: `narration-ambient-${input.turnId}`,
       type: 'narrative',

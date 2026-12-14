@@ -25,7 +25,12 @@ import {
   type CommitEventCandidate,
 } from '../commit/atomicTurnCommit';
 import type { DomainEvent } from '../domain/domainEvents';
-import { assertionIds } from '../facts/eventAssertions';
+import { assertionIds, canonicalFactIdForAssertion } from '../facts/eventAssertions';
+import {
+  applySimplifiedStorylets,
+  simplifiedRouteChoiceFromText,
+  type SimplifiedStoryletEvent,
+} from '../storyNodes/simplifiedStorylets';
 import { reconcileGamePhase } from '../machines/gamePhaseMachine';
 import {
   evaluateOrderedActionCoverage,
@@ -40,6 +45,7 @@ const LOW_RISK_OPERATIONS = new Map<string, LowRiskOperation>([
   ['inspect', 'inspect'],
   ['observe', 'inspect'],
   ['photograph', 'preserve_evidence'],
+  ['record', 'record'],
   ['take_photo', 'preserve_evidence'],
   ['preserve_evidence', 'preserve_evidence'],
   ['communicate', 'communicate'],
@@ -77,7 +83,7 @@ const PACKAGE_CHILD_IDS = [
 
 type PackageChildId = typeof PACKAGE_CHILD_IDS[number];
 
-type LowRiskOperation = 'inspect' | 'preserve_evidence' | 'communicate' | 'secure_entry' | 'pick_up' | 'use_item' | 'wait' | 'act';
+type LowRiskOperation = 'inspect' | 'preserve_evidence' | 'record' | 'communicate' | 'secure_entry' | 'pick_up' | 'use_item' | 'wait' | 'act';
 
 export type LowRiskTakeoverRejectReason =
   | 'compiler_fallback'
@@ -89,6 +95,7 @@ export type LowRiskTakeoverRejectReason =
   | 'unsupported_target'
   | 'ai_outcome_required'
   | 'observation_scope_not_low_risk'
+  | 'unsupported_state_transition'
   | 'high_risk_boundary';
 
 export interface PreparedLowRiskPlayerResult extends RuleResult {
@@ -104,6 +111,19 @@ export interface PreparedLowRiskTurn {
   eventCandidates: CommitEventCandidate[];
   displayFragments: DisplayFragment[];
   knowledgeClueCandidates: KnowledgeClueProjectionCandidates;
+  ambient?: {
+    title: string;
+    text: string;
+    events: RuleEvent[];
+    authoredByStorylet?: boolean;
+    segments?: Array<{
+      title: string;
+      text: string;
+      events: RuleEvent[];
+      channel: NonNullable<RuleEvent['channel']>;
+    }>;
+  };
+  highRiskDecisions?: HighRiskDecision[];
 }
 
 export type LowRiskTakeoverPreparation = PreparedLowRiskTurn | {
@@ -118,13 +138,72 @@ interface AppliedLowRiskAction {
   summary: string;
 }
 
+function lowRiskOperationForAction(action: TurnBrief['orderedActions'][number]) {
+  const operation = LOW_RISK_OPERATIONS.get(action.operation);
+  if (operation === 'act' && action.targetIds.includes('package') && inspectsPackageInterior(action)) {
+    return 'inspect' as const;
+  }
+  return operation;
+}
+
+function coalescePackageOpeningAndInspection(brief: TurnBrief): TurnBrief {
+  const orderedActions: TurnBrief['orderedActions'] = [];
+  const mergedActionIds = new Map<string, string>();
+
+  for (const action of brief.orderedActions) {
+    const previous = orderedActions.at(-1);
+    const isDependentPackageInspection = previous
+      && previous.operation === 'act'
+      && lowRiskOperationForAction(previous) === 'inspect'
+      && action.operation === 'inspect'
+      && action.targetIds.includes('package')
+      && action.dependsOnActionIds.includes(previous.actionId);
+
+    if (previous && isDependentPackageInspection) {
+      mergedActionIds.set(action.actionId, previous.actionId);
+      orderedActions[orderedActions.length - 1] = {
+        ...previous,
+        operation: 'inspect',
+        scope: action.scope ?? previous.scope,
+        method: [previous.method, action.method].filter(Boolean).join('；') || undefined,
+        desiredOutcome: action.desiredOutcome ?? previous.desiredOutcome,
+        dependsOnActionIds: previous.dependsOnActionIds.map((id) => mergedActionIds.get(id) ?? id),
+        inputHandleIds: [...new Set([...previous.inputHandleIds, ...action.inputHandleIds])],
+        outputHandleIds: [...new Set([...previous.outputHandleIds, ...action.outputHandleIds])],
+        intendedAudience: [...new Set([
+          ...(previous.intendedAudience ?? []),
+          ...(action.intendedAudience ?? []),
+        ])],
+        originalSpan: {
+          start: previous.originalSpan.start,
+          end: action.originalSpan.end,
+          text: `${previous.originalSpan.text}，${action.originalSpan.text}`,
+        },
+      };
+      continue;
+    }
+
+    orderedActions.push({
+      ...action,
+      dependsOnActionIds: action.dependsOnActionIds.map((id) => mergedActionIds.get(id) ?? id),
+    });
+  }
+
+  return orderedActions.length === brief.orderedActions.length
+    ? brief
+    : { ...brief, orderedActions };
+}
+
 export function prepareLowRiskTurn(input: {
   state: GameState;
   brief: TurnBrief;
   aiPlayerOutcomes?: ProposedEvent[];
   allowHighRiskContinuation?: boolean;
 }): LowRiskTakeoverPreparation {
-  const brief = bindTurnAssets(input.state, input.brief);
+  const brief = bindTurnAssets(
+    input.state,
+    coalescePackageOpeningAndInspection(input.brief),
+  );
   const aiPlayerOutcomes = completeTerminallyInterruptedOutcomes(
     brief,
     input.aiPlayerOutcomes ?? [],
@@ -149,10 +228,8 @@ export function prepareLowRiskTurn(input: {
   const communicationByActionId = new Map(
     brief.communications.map((communication) => [communication.actionId, communication]),
   );
-  let chargerUsed = false;
-
   for (const action of brief.orderedActions) {
-    const operation = LOW_RISK_OPERATIONS.get(action.operation)!;
+    const operation = lowRiskOperationForAction(action)!;
     const eventId = `event.low-risk.${brief.turnId}.${action.actionId}`;
     const causalParentIds = action.dependsOnActionIds
       .map((actionId) => eventIdByActionId.get(actionId))
@@ -172,12 +249,9 @@ export function prepareLowRiskTurn(input: {
     });
     actionEvents.push(applied);
     eventIdByActionId.set(action.actionId, eventId);
-    chargerUsed ||= operation === 'use_item'
-      && action.targetIds.includes('phone_charger')
-      && state.playerHolding === 'phone_charger';
   }
 
-  const timePassed = Math.max(1, Math.min(5, brief.orderedActions.length));
+  const timePassed = Math.max(5, Math.min(10, brief.orderedActions.length * 5));
   const minuteBefore = state.minute;
   state.minute += timePassed;
   const supplementalEvents = [createTimeEvent(
@@ -188,33 +262,55 @@ export function prepareLowRiskTurn(input: {
     actionEvents.at(-1)?.proposedEvent.id,
   )];
 
-  const batteryBefore = state.phoneBattery;
-  if (!chargerUsed && state.phoneFunctional) {
-    const recording = state.room.phone?.state.recording === true;
-    state.phoneBattery = Math.max(0, Math.round(state.phoneBattery - timePassed * (recording ? 3 : 1.5)));
-    state.phoneFunctional = state.phoneBattery > 0;
-  }
   if (state.room.phone?.state) state.room.phone.state.battery = state.phoneBattery;
-  if (state.phoneBattery !== batteryBefore) {
-    supplementalEvents.push(createBatteryEvent(
-      brief,
-      state.run,
-      state.minute,
-      batteryBefore,
-      state.phoneBattery,
-      supplementalEvents[0].proposedEvent.id,
-    ));
-  }
 
   state.phase = reconcileGamePhase(input.state.phase, state, {
     activityConfirmed: actionEvents.length > 0,
   });
 
-  const allEvents = [...actionEvents, ...supplementalEvents];
+  const storyletInputs = applySimplifiedStorylets({ state, brief, aiPlayerOutcomes });
+  const storyletEvents = storyletInputs.map((storylet) => makeAppliedEvent({
+    eventId: `event.storylet.${brief.turnId}.${storylet.id}`,
+    eventType: storylet.eventType,
+    kind: storylet.kind,
+    actorId: storylet.actorId,
+    operation: storylet.operation,
+    targetIds: storylet.targetIds,
+    status: 'completed',
+    subject: storylet.subject,
+    summary: storylet.summary,
+    facts: storylet.facts,
+    causalParentIds: [supplementalEvents[0].proposedEvent.id],
+    envelope: brief,
+    createdAt: { run: state.run, minute: state.minute },
+    ruleKind: storylet.ruleKind,
+    riskClass: storylet.riskClass,
+    channel: storylet.channel,
+    npcReply: storylet.npcReply,
+    evidenceRefs: storylet.riskClass && storylet.riskClass !== 'reversible'
+      ? [`storylet.${storylet.id}.confirmed`]
+      : [],
+  }));
+  const storyletHighRiskDecisions: HighRiskDecision[] = storyletInputs.flatMap((storylet, index) => (
+    storylet.riskClass && storylet.riskClass !== 'reversible'
+      ? [{
+          eventId: storyletEvents[index].proposedEvent.id,
+          riskClass: storylet.riskClass,
+          evidenceRefs: [`storylet.${storylet.id}.confirmed`],
+          decision: 'pass' as const,
+          reasonCodes: ['deterministic_storylet_confirmed'],
+        }]
+      : []
+  ));
+  const allEvents = [...actionEvents, ...supplementalEvents, ...storyletEvents];
   const knowledgeClueCandidates = buildLowRiskKnowledgeClueCandidates(
     allEvents.map((event) => event.proposedEvent),
     { run: state.run, minute: state.minute },
   );
+  appendStoryletClueCandidates(storyletInputs, storyletEvents, knowledgeClueCandidates, {
+    run: state.run,
+    minute: state.minute,
+  });
   const text = actionEvents.map((event) => event.summary).join(' ');
   const executionAuthorityId = deterministicTurnBriefAuthorityId(brief.turnId);
   state.log.push({
@@ -226,6 +322,28 @@ export function prepareLowRiskTurn(input: {
     tone: 'neutral',
     channel: 'action',
   });
+  const ambientText = storyletEvents.map((event) => event.summary).join('\n\n');
+  const storyletSegments = (['phone', 'doorstep', 'room'] as const).flatMap((channel) => {
+    const events = storyletEvents.filter((event) => (event.ruleEvent.channel ?? 'room') === channel);
+    if (events.length === 0) return [];
+    return [{
+      title: channel === 'phone' ? '手机消息' : channel === 'doorstep' ? '门外动静' : state.ending ? '结局' : '房间变化',
+      text: events.map((event) => event.summary).join('\n\n'),
+      events: events.map((event) => event.ruleEvent),
+      channel,
+    }];
+  });
+  if (ambientText) {
+    state.log.push({
+      id: `log-storylet-${brief.turnId}`,
+      run: state.run,
+      minute: state.minute,
+      title: state.ending === 'death' ? '循环终结' : state.ending ? '结局已确认' : '剧情变化',
+      text: ambientText,
+      tone: state.ending === 'death' ? 'death' : state.ending ? 'win' : 'threat',
+      channel: 'ambient',
+    });
+  }
 
   return {
     status: 'prepared',
@@ -239,8 +357,8 @@ export function prepareLowRiskTurn(input: {
       addedClues: [],
       timePassed,
       threatDelta: 0,
-      events: allEvents.map((event) => event.ruleEvent),
-      domainEvents: allEvents.map((event) => event.domainEvent),
+      events: [...actionEvents, ...supplementalEvents].map((event) => event.ruleEvent),
+      domainEvents: [...actionEvents, ...supplementalEvents].map((event) => event.domainEvent),
       state,
     },
     eventCandidates: allEvents.map(({ proposedEvent }) => ({
@@ -256,6 +374,16 @@ export function prepareLowRiskTurn(input: {
       claimRefs: assertionIds(proposedEvent),
     })),
     knowledgeClueCandidates,
+    ambient: ambientText
+      ? {
+          title: state.ending === 'death' ? '循环终结' : state.ending ? '结局已确认' : '剧情变化',
+          text: ambientText,
+          events: storyletEvents.map((event) => event.ruleEvent),
+          authoredByStorylet: true,
+          segments: storyletSegments,
+        }
+      : undefined,
+    highRiskDecisions: storyletHighRiskDecisions,
   };
 }
 
@@ -314,7 +442,10 @@ export async function commitPreparedLowRiskTurn(input: {
       ...input.prepared.eventCandidates,
       ...(input.additionalEventCandidates ?? []),
     ],
-    highRiskDecisions: input.highRiskDecisions ?? [],
+    highRiskDecisions: [
+      ...(input.prepared.highRiskDecisions ?? []),
+      ...(input.highRiskDecisions ?? []),
+    ],
     displayFragments: [
       ...input.prepared.displayFragments,
       ...(input.additionalDisplayFragments ?? []),
@@ -329,6 +460,30 @@ export async function commitPreparedLowRiskTurn(input: {
   };
 }
 
+function hasUnsupportedGenericStateTransition(action: TurnBrief['orderedActions'][number]) {
+  const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
+  if (simplifiedRouteChoiceFromText(text)) return true;
+  if (/跳楼|跳下|跳出|跳窗|爬出窗|翻窗|纵身|自杀|攻击|杀死|刺杀|捅|殴打/.test(text)) {
+    return true;
+  }
+  if (/删除|销毁|烧毁|撕毁|扔掉|丢掉|扔出|抛出|砸碎|摔碎/.test(text)) {
+    return true;
+  }
+  return action.targetIds.some((targetId) => ['front_door', 'window'].includes(targetId))
+    && /打开|敞开|推开|开启|开窗|开门/.test(text);
+}
+
+function hasContradictoryDoorInstructions(brief: TurnBrief) {
+  const doorActions = brief.orderedActions.filter((action) => action.targetIds.includes('front_door'));
+  const hasSecuring = doorActions.some((action) => lowRiskOperationForAction(action) === 'secure_entry');
+  if (!hasSecuring) return false;
+  return doorActions.some((action) => {
+    const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
+    const requestsOpen = /敞开|保持开|开门|打开入户门|推开入户门/.test(text);
+    return requestsOpen && (action.operation === 'act' || /锁|门链/.test(text));
+  });
+}
+
 function validateTurnEligibility(
   state: GameState,
   brief: TurnBrief,
@@ -341,10 +496,11 @@ function validateTurnEligibility(
     return 'conditional_action_not_supported';
   }
   if (brief.orderedActions.length === 0) return 'empty_turn';
+  if (hasContradictoryDoorInstructions(brief)) return 'clarification_required';
 
   for (const action of brief.orderedActions) {
     if (action.actorId !== 'player') return 'unsupported_actor';
-    const operation = LOW_RISK_OPERATIONS.get(action.operation);
+    const operation = lowRiskOperationForAction(action);
     if (!operation) return 'unsupported_operation';
 
     if (operation === 'preserve_evidence'
@@ -403,16 +559,25 @@ function validateTurnEligibility(
       if (action.targetIds.length !== 1 || !['phone_charger', 'tape'].includes(action.targetIds[0])) return 'unsupported_target';
     }
     if (operation === 'act') {
+      const keyChoice = keyChoiceForAction(state, action);
+      if (!keyChoice && hasUnsupportedGenericStateTransition(action)) {
+        return 'unsupported_state_transition';
+      }
       if (
-        action.targetIds.length === 0
-        || action.targetIds.some((targetId) => (
-          !['room', 'player', 'self'].includes(targetId)
-          && !state.room[targetId]?.visible
-        ))
+        !keyChoice
+        && (
+          action.targetIds.length === 0
+          || action.targetIds.some((targetId) => (
+            !['room', 'player', 'self'].includes(targetId)
+            && !state.room[targetId]?.visible
+          ))
+        )
       ) {
         return 'unsupported_target';
       }
-      if (!aiOutcomeForAction(aiPlayerOutcomes, action)) return 'ai_outcome_required';
+      if (!keyChoice && !aiOutcomeForAction(aiPlayerOutcomes, action)) {
+        return 'ai_outcome_required';
+      }
     }
     if (
       operation === 'wait'
@@ -427,31 +592,46 @@ function validateTurnEligibility(
 
 function crossesLegacyHighRiskBoundary(state: GameState, brief: TurnBrief): boolean {
   if (state.ending || state.combatTriggered || state.policePhase !== 'not_contacted') return true;
-  const timePassed = Math.max(1, Math.min(5, brief.orderedActions.length));
+  const timePassed = Math.max(5, Math.min(10, brief.orderedActions.length * 5));
   if (state.minute + timePassed >= DEADLINE_MINUTE - 10) return true;
 
   const contactsLinYue = brief.orderedActions.some((action) => (
-    LOW_RISK_OPERATIONS.get(action.operation) === 'communicate'
+    lowRiskOperationForAction(action) === 'communicate'
     && action.targetIds.some((targetId) => targetId === 'lin_yue' || targetId === 'linyue')
   ));
   if (!contactsLinYue && (state.linYuePhase === 'worried' || state.linYuePhase === 'coming_to_apartment')) {
     return true;
   }
 
-  let heldItem = state.playerHolding;
-  let chargerUsed = false;
-  for (const action of brief.orderedActions) {
-    const operation = LOW_RISK_OPERATIONS.get(action.operation);
-    if (operation === 'pick_up') heldItem = action.targetIds[0] ?? heldItem;
-    if (operation === 'use_item' && action.targetIds[0] === 'phone_charger' && heldItem === 'phone_charger') {
-      chargerUsed = true;
-    }
-  }
-  if (state.phoneFunctional && !chargerUsed) {
-    const perMinute = state.room.phone?.state.recording === true ? 3 : 1.5;
-    return Math.round(state.phoneBattery - timePassed * perMinute) <= 0;
-  }
   return false;
+}
+
+function keyChoiceForAction(
+  state: GameState,
+  action: TurnBrief['orderedActions'][number],
+): 'leave' | 'surrender' | undefined {
+  if (state.route && state.route !== 'undecided') return undefined;
+  if (state.minute < 23 * 60 + 35) return undefined;
+  const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
+  return simplifiedRouteChoiceFromText(text);
+}
+
+function isLocalVoiceCommunication(
+  action: TurnBrief['orderedActions'][number],
+  communication?: TurnBrief['communications'][number],
+) {
+  const recipientIds = new Set([
+    ...action.targetIds,
+    ...(communication?.recipientIds ?? []),
+  ]);
+  const hasRemoteRecipient = [...recipientIds].some((id) => (
+    ['lin_yue', 'linyue', 'police', 'police_dispatch', 'real_police', 'fake_police'].includes(id)
+  ));
+  // A channel label cannot make a remote person physically present at the door.
+  if (hasRemoteRecipient) return false;
+  if (communication?.situatedAudience || communication?.channel === 'local_voice') return true;
+  const text = `${communication?.channel ?? ''} ${communication?.contentSummary ?? ''} ${action.originalSpan.text} ${action.method ?? ''}`;
+  return /门外|门口|隔门|大声|质问|喊道/.test(text);
 }
 
 function buildActionPlan(brief: TurnBrief): ActionPlan {
@@ -459,7 +639,7 @@ function buildActionPlan(brief: TurnBrief): ActionPlan {
     brief.communications.map((communication) => [communication.actionId, communication]),
   );
   const actions = brief.orderedActions.map((action) => {
-    const operation = LOW_RISK_OPERATIONS.get(action.operation)!;
+    const operation = lowRiskOperationForAction(action)!;
     const targetIds = operation === 'inspect' ? effectiveInspectTargetIds(action) : action.targetIds;
     const communication = communicationByActionId.get(action.actionId);
     return {
@@ -473,7 +653,7 @@ function buildActionPlan(brief: TurnBrief): ActionPlan {
       noise: 0,
       risk: 'low' as const,
       contactChannel: operation === 'communicate'
-        ? communication?.situatedAudience ? 'doorstep' as const : 'phone' as const
+        ? isLocalVoiceCommunication(action, communication) ? 'doorstep' as const : 'phone' as const
         : undefined,
       itemKind: operation === 'pick_up' ? 'utility' as const : undefined,
       communication: communication
@@ -540,11 +720,20 @@ function applyLowRiskAction(input: {
   let status: ProposedEvent['status'] = 'completed';
   let ruleKind: RuleEvent['kind'] = 'action';
   let eventKind: ProposedEvent['kind'] = 'action';
+  let presentationChannel: RuleEvent['channel'] = 'room';
   let payload: Record<string, unknown> | undefined;
   let additionalAssertions: Array<Omit<ProposedEvent['assertions'][number], 'id'>> = [];
   let evidenceRefs: string[] = [];
 
-  if (operation === 'act') {
+  const keyChoice = keyChoiceForAction(state, action);
+  if (keyChoice) {
+    status = 'completed';
+    eventType = `route_${keyChoice}_selected`;
+    summary = keyChoice === 'leave'
+      ? '你带上包裹或照片，离开503，前往一楼公共区域。'
+      : '你把包裹交给陈怀民，放弃当前证据。';
+    facts = [`route:${keyChoice}`];
+  } else if (operation === 'act') {
     const resourceFailure = genericResourceFailure(state, action);
     const aiOutcome = input.aiOutcome!;
     status = resourceFailure ? 'failed' : aiOutcome.status;
@@ -560,7 +749,8 @@ function applyLowRiskAction(input: {
     }
     const packageContentsRevealed = targetIds.includes('package')
       && inspectsPackageInterior(action);
-    if (packageContentsRevealed) {
+    const packageAlreadyOpened = state.room.package.state.opened === true;
+    if (packageContentsRevealed && !packageAlreadyOpened) {
       state.room.package.state.opened = true;
       for (const childId of PACKAGE_CHILD_IDS) state.room[childId].visible = true;
       if (state.world?.objects.package) state.world.objects.package.flags.opened = true;
@@ -569,7 +759,7 @@ function applyLowRiskAction(input: {
       }
       eventType = 'package_opened';
       ruleKind = 'clue';
-      summary = '你打开并检查了包裹。纸箱里有一本被掏空的旧书、一块只剩部分药片的药板和一张数字纸条；模糊的“5-03 / 503”收件标记说明它可能不是你的。获得线索：包裹里的异常物品。';
+      summary = '你打开并检查了包裹。面单上的收件人是李汶涛，旧笔记本夹层里藏着房号、金额和交接时间，其中“503，23:47”被圈了两次。获得线索：包裹里的账页。';
       facts = [
         'inspected:package',
         'fact.package.exterior.label_ambiguous',
@@ -578,6 +768,14 @@ function applyLowRiskAction(input: {
         'fact.package.interior.old_book_visible',
         'fact.package.interior.medicine_blister_visible',
         'fact.package.interior.numeric_note_visible',
+      ];
+    } else if (packageContentsRevealed) {
+      eventType = 'package_reinspected';
+      summary = '你已经知道包裹里的内容：旧笔记本夹层里的账页和圈出的23:47。除此之外，没有发现其他物品或新的线索。';
+      facts = [
+        'inspected:package',
+        'fact.package.interior.already_known',
+        'fact.package.interior.no_other_contents',
       ];
     } else {
       eventType = targetIds.some(isPackageChildId) ? 'package_item_inspected' : 'inspection_completed';
@@ -633,11 +831,25 @@ function applyLowRiskAction(input: {
         })),
       ]);
     }
+  } else if (operation === 'record') {
+    if (!state.phoneFunctional) {
+      eventType = 'recording_failed';
+      status = 'failed';
+      summary = '手机当前无法使用，没能开始录音。';
+      facts = ['recording_failed:phone_unavailable'];
+    } else {
+      state.room.phone.state.recording = true;
+      eventType = 'recording_started';
+      subject = 'phone';
+      summary = '你把手机放在门边不易被碰到的地方，录音红点亮了起来。';
+      facts = ['fact.phone.recording.started'];
+    }
   } else if (operation === 'communicate') {
     ruleKind = 'message';
     if (input.communication?.situatedAudience) {
       const audience = input.communication.situatedAudience;
       const anchorLabel = audience.anchorEntityIds.map(actionTargetLabel).join('、');
+      presentationChannel = 'doorstep';
       eventType = 'communication_emitted';
       subject = canonicalActionTarget(audience.anchorEntityIds);
       summary = `你朝着${anchorLabel}附近开口，表达了这层意思：${input.communication.contentSummary}`;
@@ -645,7 +857,18 @@ function applyLowRiskAction(input: {
         `communication_emitted:${input.communication.channel}`,
         ...audience.anchorEntityIds.map((anchorId) => `communication_anchor:${anchorId}`),
       ];
+    } else if (isLocalVoiceCommunication(action, input.communication)) {
+      presentationChannel = 'doorstep';
+      eventKind = 'information_transfer';
+      eventType = 'communication_emitted';
+      summary = `你隔着入户门对${actionTargetLabel(subject)}说：${input.communication?.contentSummary ?? action.originalSpan.text}`;
+      facts = [
+        'communication_emitted:local_voice',
+        `communication_recipient:${subject}`,
+      ];
+      payload = { contactChannel: 'doorstep' };
     } else if (state.phoneFunctional) {
+      presentationChannel = 'phone';
       eventKind = 'information_transfer';
       const deliveredAssets = [...new Set(input.attachmentAssetIds)]
         .map((assetId) => state.assets[assetId])
@@ -751,7 +974,7 @@ function applyLowRiskAction(input: {
   } else {
     eventType = 'player_waited';
     subject = 'player';
-    summary = '你保持安静并观察房间，暂时没有发现新的异常。';
+    summary = '你保持安静，继续关注周围。';
     facts = ['player:waited'];
   }
 
@@ -774,6 +997,7 @@ function applyLowRiskAction(input: {
     payload,
     additionalAssertions,
     evidenceRefs,
+    channel: presentationChannel,
   });
 }
 
@@ -819,32 +1043,40 @@ function inspectionOutcome(
   if (targetId === 'front_door') {
     const locked = state.room.front_door.state.locked === true;
     const chained = state.room.front_door.state.chainLocked === true;
+    state.room.front_door.state.scratched = true;
     return {
-      summary: `你检查了入户门，门锁${locked ? '已经锁好' : '尚未反锁'}，门链${chained ? '已经扣上' : '还没有扣上'}；门边没有发现新的异常。`,
+      summary: `你检查了入户门，门锁${locked ? '已经锁好' : '尚未反锁'}，门链${chained ? '已经扣上' : '还没有扣上'}。锁芯周围有几道新划痕，边缘还亮着金属色，说明有人最近尝试过进入。`,
       facts: [
         ...baseFacts,
         'fact.front_door.lock.checked',
         `fact.front_door.lock.${locked ? 'locked' : 'unlocked'}`,
         `fact.front_door.chain.${chained ? 'secured' : 'open'}`,
-        'fact.front_door.no_new_clue',
+        'fact.front_door.scratches.fresh',
       ],
     };
   }
   if (targetId === 'package') {
+    const labelAlreadyKnown = state.clues.some((clue) => clue.id === 'wrong_package');
+    if (labelAlreadyKnown) {
+      return {
+        summary: '你再次核对了包裹面单，收件人仍是李汶涛，与之前看到的信息一致，没有新的发现。',
+        facts: [...baseFacts, 'fact.package.exterior.already_known'],
+      };
+    }
     return {
-      summary: '你检查了包裹外观，收件标记模糊不清；包裹仍保持封闭，内部物品尚未确认。',
+      summary: '你检查了包裹面单，收件人写着李汶涛，房间号仍是503；包裹仍保持封闭，内部物品尚未确认。',
       facts: [...baseFacts, 'fact.package.exterior.observed', 'fact.package.exterior.label_ambiguous'],
     };
   }
   if (targetId === 'package_old_book') {
     state.room.package_old_book.state.detailsChecked = true;
     return {
-      summary: '你逐页翻看那本被掏空的旧书。书页中部形成一个空夹层，里面没有遗留其他物品，封面和书页上也没有发现新的标记。',
+      summary: '你逐页翻看旧笔记本，确认书页中部的夹层曾经藏过东西；除了已经发现的账页，没有其他遗留物品。',
       facts: [
         ...baseFacts,
         'fact.package_old_book.details.checked',
         'fact.package_old_book.compartment.hollow',
-        'fact.package_old_book.compartment.empty',
+        'fact.package_old_book.compartment.ledger_found',
         'fact.package_old_book.no_new_clue',
       ],
     };
@@ -852,12 +1084,11 @@ function inspectionOutcome(
   if (targetId === 'package_medicine_blister') {
     state.room.package_medicine_blister.state.detailsChecked = true;
     return {
-      summary: '你拿起药板仔细检查。铝箔有撕开的痕迹，剩余药片上没有可辨认的品牌或药名；除此之外，没有发现新的编号或异常。',
+      summary: '你展开手写账页，上面记录着房号、金额和交接时间，多笔记录都指向陈怀民负责的出租房。',
       facts: [
         ...baseFacts,
         'fact.package_medicine_blister.details.checked',
-        'fact.package_medicine_blister.foil.opened',
-        'fact.package_medicine_blister.label.unreadable',
+        'fact.package_medicine_blister.ledger.rooms_and_amounts',
         'fact.package_medicine_blister.no_new_clue',
       ],
     };
@@ -865,13 +1096,11 @@ function inspectionOutcome(
   if (targetId === 'package_numeric_note') {
     state.room.package_numeric_note.state.detailsChecked = true;
     return {
-      summary: '你摊开数字纸条逐行检查。上面只有一串排列整齐的数字，没有发现姓名、地址或可直接识别的联系方式；目前无法确认它的含义，也没有获得新的线索。',
+      summary: '你摊开那张纸条，“503，23:47”被圈了两次，旁边还有一行小字：“货必须到。”',
       facts: [
         ...baseFacts,
         'fact.package_numeric_note.details.checked',
-        'fact.package_numeric_note.sequence.numeric',
-        'fact.package_numeric_note.identifying_text.absent',
-        'fact.package_numeric_note.meaning.unknown',
+        'fact.package_numeric_note.deadline.circled',
         'fact.package_numeric_note.no_new_clue',
       ],
     };
@@ -950,9 +1179,10 @@ function packageChildTarget(action: TurnBrief['orderedActions'][number]): Packag
   const text = [action.originalSpan.text, action.scope, action.method]
     .filter(Boolean)
     .join(' ');
-  if (/旧书|掏空的书|old\s*book/i.test(text)) return 'package_old_book';
-  if (/药板|药盒|药片|blister|medicine/i.test(text)) return 'package_medicine_blister';
-  if (/数字纸条|数字.*纸|纸条|number(?:ed|ic)?\s*note/i.test(text)) return 'package_numeric_note';
+  if (/除了|其他|别的|还有什么/.test(text)) return undefined;
+  if (/旧书|旧笔记本|掏空的书|old\s*book/i.test(text)) return 'package_old_book';
+  if (/账页|账本|手写记录|药板|药盒|药片|blister|medicine/i.test(text)) return 'package_medicine_blister';
+  if (/23:47|数字纸条|数字.*纸|纸条|number(?:ed|ic)?\s*note/i.test(text)) return 'package_numeric_note';
   return undefined;
 }
 
@@ -1040,6 +1270,9 @@ function makeAppliedEvent(input: {
   payload?: Record<string, unknown>;
   additionalAssertions?: Array<Omit<ProposedEvent['assertions'][number], 'id'>>;
   evidenceRefs?: string[];
+  riskClass?: ProposedEvent['riskClass'];
+  channel?: RuleEvent['channel'];
+  npcReply?: boolean;
 }): AppliedLowRiskAction {
   const baseAssertions = assertionsFromLegacyFacts(
     input.eventId,
@@ -1063,7 +1296,7 @@ function makeAppliedEvent(input: {
       summary: input.summary,
       assertions: [...baseAssertions, ...additionalAssertions],
       visibility: ['player'],
-      riskClass: 'reversible',
+      riskClass: input.riskClass ?? 'reversible',
       evidenceRefs: input.evidenceRefs ?? [],
       causalParentIds: input.causalParentIds,
     },
@@ -1088,6 +1321,8 @@ function makeAppliedEvent(input: {
       summary: input.summary,
       sensoryHints: [],
       visibility: 'player',
+      channel: input.channel,
+      npcReply: input.npcReply,
     },
     summary: input.summary,
   };
@@ -1134,9 +1369,9 @@ function canonicalActionTarget(targetIds: string[]): string {
 function actionTargetLabel(targetId: string): string {
   const labels: Record<string, string> = {
     package: '包裹',
-    package_old_book: '包裹里的旧书',
-    package_medicine_blister: '包裹里的药板',
-    package_numeric_note: '包裹里的数字纸条',
+    package_old_book: '藏有账页的旧笔记本',
+    package_medicine_blister: '包裹里的手写账页',
+    package_numeric_note: '圈出23:47的纸条',
     front_door: '入户门',
     window: '窗户',
     room: '房间',
@@ -1164,6 +1399,40 @@ function actionTargetLabel(targetId: string): string {
     chen_huaimin: '陈怀民',
   };
   return labels[targetId] ?? '当前目标';
+}
+
+function appendStoryletClueCandidates(
+  storylets: SimplifiedStoryletEvent[],
+  appliedEvents: AppliedLowRiskAction[],
+  candidates: KnowledgeClueProjectionCandidates,
+  observedAt: { run: number; minute: number },
+) {
+  for (const [index, storylet] of storylets.entries()) {
+    if (!storylet.clue) continue;
+    const proposedEvent = appliedEvents[index].proposedEvent;
+    const assertion = proposedEvent.assertions.find((candidate) => (
+      candidate.subject === storylet.clue!.subject
+      && candidate.predicate === storylet.clue!.predicate
+    ));
+    if (!assertion) throw new Error(`Storylet clue assertion missing: ${storylet.id}`);
+    const factId = canonicalFactIdForAssertion(proposedEvent.id, assertion.id);
+    const observationId = `observation.${proposedEvent.id}.${storylet.clue.id}`;
+    candidates.observations.push({
+      id: observationId,
+      subject: storylet.clue.subject,
+      predicate: storylet.clue.predicate,
+      value: true,
+      scope: 'confirmed_storylet',
+      visibleFactIds: [factId],
+      sourceEventIds: [proposedEvent.id],
+      observedAt,
+    });
+    candidates.clues.push({
+      id: storylet.clue.id,
+      claims: [factId],
+      basedOnObservationIds: [observationId],
+    });
+  }
 }
 
 function envelopeFromBrief(brief: TurnBrief): TurnEnvelope {

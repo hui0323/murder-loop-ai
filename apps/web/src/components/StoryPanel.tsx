@@ -1,6 +1,28 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { RecommendedAction, StoryNode } from '../types';
+
+const RECOMMENDATIONS_EXPANDED_KEY = 'murder-loop-ai:recommendations-expanded';
+
+function loadRecommendationsExpanded() {
+  if (typeof window === 'undefined') return true;
+  try {
+    const saved = window.localStorage.getItem(RECOMMENDATIONS_EXPANDED_KEY);
+    return saved === null ? true : saved === 'true';
+  } catch {
+    return true;
+  }
+}
+
+function persistRecommendationsExpanded(expanded: boolean) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(RECOMMENDATIONS_EXPANDED_KEY, String(expanded));
+  } catch {
+    // Storage can be unavailable in private or restricted browsing contexts.
+  }
+}
 
 interface StoryPanelProps {
   log: StoryNode[];
@@ -16,6 +38,13 @@ export function StoryPanel({
   showRecommendations = true,
 }: StoryPanelProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const [recommendationsExpanded, setRecommendationsExpanded] = useState(
+    loadRecommendationsExpanded,
+  );
+
+  useEffect(() => {
+    persistRecommendationsExpanded(recommendationsExpanded);
+  }, [recommendationsExpanded]);
   const latestActionResultIndex = log.reduce(
     (latest, node, index) => node.type === 'action_result' ? index : latest,
     -1,
@@ -64,26 +93,37 @@ export function StoryPanel({
 
               {node.type === 'action_result' && (
                 <div className="pl-4 border-l border-zinc-700/50 mt-2 space-y-3">
-                  <p className="font-mono text-xs leading-relaxed text-zinc-400 md:text-sm">{node.content}</p>
+                  <p className="font-mono text-base leading-relaxed text-zinc-300 md:text-lg">{node.content}</p>
                   {showRecommendations && node.recommendedActions && node.recommendedActions.length > 0 && (
                     <div className="space-y-2 border-t border-zinc-800/80 pt-3">
-                      <div className="font-mono text-[10px] uppercase tracking-[0.18em] text-zinc-500">下一步建议</div>
-                      <div className="space-y-2">
-                        {node.recommendedActions.map((action) => (
-                          <button
-                            key={action.id}
-                            type="button"
-                            translate="no"
-                            aria-label={`执行建议：${action.label}`}
-                            disabled={recommendationsDisabled || index !== latestActionResultIndex}
-                            onClick={() => onRecommendedAction(action)}
-                            className="notranslate block w-full rounded border border-zinc-800 bg-zinc-950/50 px-3 py-2 text-left transition-colors hover:border-zinc-600 hover:bg-zinc-900/70 disabled:cursor-not-allowed disabled:opacity-40"
-                          >
-                            <div className="text-xs leading-relaxed text-zinc-300 md:text-sm">{action.label}</div>
-                            <div className="mt-1 text-[11px] leading-relaxed text-zinc-500 md:text-xs">{action.rationale}</div>
-                          </button>
-                        ))}
-                      </div>
+                      <button
+                        type="button"
+                        aria-expanded={recommendationsExpanded}
+                        aria-controls={`recommendations-${node.id}`}
+                        onClick={() => setRecommendationsExpanded((expanded) => !expanded)}
+                        className="flex min-h-11 items-center gap-1.5 rounded px-2 py-2 font-mono text-xs uppercase tracking-[0.18em] text-zinc-400 transition-colors hover:text-zinc-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
+                      >
+                        {recommendationsExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        {recommendationsExpanded ? '收起建议' : '显示建议'}
+                      </button>
+                      {recommendationsExpanded && (
+                        <div id={`recommendations-${node.id}`} className="space-y-2">
+                          {node.recommendedActions.map((action) => (
+                            <button
+                              key={action.id}
+                              type="button"
+                              translate="no"
+                              aria-label={`执行建议：${action.label}`}
+                              disabled={recommendationsDisabled || index !== latestActionResultIndex}
+                              onClick={() => onRecommendedAction(action)}
+                              className="notranslate block min-h-12 w-full rounded border border-zinc-800 bg-zinc-950/50 px-3 py-3 text-left transition-colors hover:border-zinc-600 hover:bg-zinc-900/70 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <div className="text-base leading-relaxed text-zinc-200 md:text-lg">{action.label}</div>
+                              <div className="mt-1 text-sm leading-relaxed text-zinc-400 md:text-base">{action.rationale}</div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

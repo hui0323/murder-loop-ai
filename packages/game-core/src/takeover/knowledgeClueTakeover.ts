@@ -168,7 +168,7 @@ export function buildLowRiskKnowledgeClueCandidates(
           ? 'contents'
           : subject === 'package' ? 'exterior_label' : 'visible_exterior',
         value: packageContentsAssertion
-          ? 'old_book,medicine_blister,numeric_note'
+          ? 'old_notebook,handwritten_ledger,deadline_note'
           : subject === 'package' ? 'ambiguous' : 'observed',
         scope: packageContentsAssertion
           ? 'interior.contents'
@@ -193,6 +193,25 @@ export function buildLowRiskKnowledgeClueCandidates(
         candidates.clues.push({
           id: 'wrong_package',
           claims: [packageLabelFact],
+          basedOnObservationIds: [observationId],
+        });
+      }
+      const doorScratchAssertion = visibleAssertions.find((assertion) => (
+        assertion.subject === 'front_door' && assertion.predicate === 'scratches.fresh'
+      ));
+      if (doorScratchAssertion) {
+        const doorScratchFact = canonicalFactIdForAssertion(event.id, doorScratchAssertion.id);
+        candidates.knowledgeUpdates.push({
+          characterId: 'player',
+          factId: 'front_door_scratches_fresh',
+          confidence: 1,
+          source: 'seen',
+          sourceEventId: event.id,
+          basedOnFactIds: [doorScratchFact],
+        });
+        candidates.clues.push({
+          id: 'door_scratch',
+          claims: [doorScratchFact],
           basedOnObservationIds: [observationId],
         });
       }
@@ -290,7 +309,7 @@ const PHASE_FOUR_CLUE_DEFINITIONS: Record<string, {
   },
   package_contents: {
     title: '包裹里的异常物品',
-    detail: '包裹内有一本被掏空的旧书、一块没有完整外包装的药板和一张数字纸条；这些物品的组合不像普通误投快递。',
+    detail: '旧笔记本夹层里藏着房号、金额和交接时间，其中“503，23:47”被圈了两次。',
     weight: 14,
     isPersistent: true,
     allowedAssertions: [{ subject: 'package', predicate: 'interior.contents_revealed', value: true }],
@@ -311,6 +330,27 @@ const PHASE_FOUR_CLUE_DEFINITIONS: Record<string, {
       { subject: 'lin_yue', predicate: 'package_photo_received', value: true },
       { subject: 'linyue', predicate: 'asset_received', value: '*' },
     ],
+  },
+  door_scratch: {
+    title: '锁芯的新划痕',
+    detail: '锁芯周围有新鲜划痕，说明有人最近尝试过进入503。',
+    weight: 12,
+    isPersistent: true,
+    allowedAssertions: [{ subject: 'front_door', predicate: 'scratches.fresh', value: true }],
+  },
+  li_warning_to_linyue: {
+    title: '李汶涛留下的警告',
+    detail: '李汶涛失踪前告诉林越：如果他出事，东西不要交给陈怀民。',
+    weight: 16,
+    isPersistent: true,
+    allowedAssertions: [{ subject: 'lin_yue', predicate: 'warning.li_warning_to_linyue', value: true }],
+  },
+  handoff_recording: {
+    title: '交接失败的录音',
+    detail: '录音保存了23:47陈怀民与同伙关于“货没回去”的门外对话。',
+    weight: 20,
+    isPersistent: true,
+    allowedAssertions: [{ subject: 'chen_huaimin', predicate: 'handoff.failure_recorded', value: true }],
   },
 };
 
@@ -572,7 +612,7 @@ export function projectConfirmedKnowledgeAndClues(input: {
     state.world.objects.package_photo.flags.exists = true;
   }
   if (linYueReceivedPackagePhoto) {
-    state.linYuePhase = 'received_photo';
+    if (state.linYuePhase !== 'calling_police') state.linYuePhase = 'received_photo';
     state.evidencePhase = 'evidence_shared';
     if (state.world) {
       state.world.objects.package_photo.flags.exists = true;

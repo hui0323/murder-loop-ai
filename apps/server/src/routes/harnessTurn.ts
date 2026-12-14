@@ -12,6 +12,7 @@ import {
   canAccuse, buildDeductionPrompt, validateDeductionClaims,
   buildDeductionResponse, scoreEnding, generateEpiphanyHint, deriveTruth,
   resolveDeathPath, shouldTriggerDeath,
+  isSimplifiedInformationRequest, resolveSimplifiedGuidanceTurn, recommendSimplifiedActions,
 } from '@murder-loop-ai/game-core';
 import {
   minuteLabel,
@@ -555,6 +556,12 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
         inputStateVersion: requestedStateVersion,
         authoritativeStateVersion: openedSession.authoritativeStateVersion,
         authoritativeLoopId: openedSession.authoritativeLoopId,
+        coreState: openedSession.state,
+        time: minuteLabel(openedSession.state.minute),
+        location: '青荷公寓 503 室',
+        phase: openedSession.state.phase,
+        clues: toFrontendClues(openedSession.state),
+        ending: openedSession.state.ending,
       });
     }
     let sessionLoopId = openedSession.loopId;
@@ -568,7 +575,10 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
     let state = activatePlayerKnowledge(openedSession.state).state;
     const isDeathState = state.phase === 'death' || state.ending === 'death';
     if (operation === 'reset_loop') {
-      if (!isDeathState) {
+      const canPursueTruthAfterEnding = Boolean(
+        state.ending && state.endingReason !== 'police_arrived_with_evidence',
+      );
+      if (!isDeathState && !canPursueTruthAfterEnding) {
         return reply.code(409).send({
           error: 'loop_reset_not_allowed',
           gameSessionId,
@@ -666,6 +676,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
       };
     }
 
+    const guidanceRequest = isSimplifiedInformationRequest(input);
     let semanticPrefetchClaim: SemanticPrefetchClaim | undefined;
     let semanticPrefetchWarning: string | undefined;
     if (recommendationId && semanticPrefetchService) {
@@ -694,7 +705,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
     let shadowTimingPromise: Promise<void> | undefined;
 
     let shadowSession: ShadowRunSession | undefined;
-    if (shadowCoordinator) {
+    if (shadowCoordinator && !guidanceRequest) {
       try {
         shadowSession = shadowCoordinator.start({
           rawInput: input,
@@ -743,8 +754,10 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
       reason: string;
       fallbackMode: 'clarification_required' | 'formal_rejection';
     } | undefined;
-    let resolution: TurnResolution | undefined;
-    if (lowRiskTakeoverService && shadowSession) {
+    let resolution: TurnResolution | undefined = guidanceRequest
+      ? resolveSimplifiedGuidanceTurn(state, input)
+      : undefined;
+    if (lowRiskTakeoverService && shadowSession && !resolution) {
       try {
         const preparation = await lowRiskTakeoverService.prepare(shadowSession, state, {
           store: openedSession.store,
@@ -859,7 +872,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
               state: committed.state,
               displayFragments: committed.outcome.displayFragments,
               publishedEventIds,
-              recommendedActions: committed.recommendedActions,
+              recommendedActions: recommendSimplifiedActions(committed.state),
             });
             legacyMainPathExitCoordination = {
               status: 'committed',
@@ -1011,7 +1024,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
           };
         }
       }
-    } else if (lowRiskTakeoverService) {
+    } else if (lowRiskTakeoverService && !resolution) {
       lowRiskTakeoverCoordination = {
         status: 'bypassed',
         reason: 'shadow_unavailable',
@@ -1024,7 +1037,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
         };
       }
       if (legacyMainPathExitActive) minimumFallbackReason = 'shadow_unavailable';
-    } else if (legacyMainPathExitActive) {
+    } else if (legacyMainPathExitActive && !resolution) {
       minimumFallbackReason = 'takeover_service_unavailable';
     }
 
@@ -1201,6 +1214,8 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
             ?? resolution.narration,
           ambientNarration: confirmedTurnNarration.ambientNarration
             ?? resolution.ambientNarration,
+          eventNarrations: confirmedTurnNarration.eventNarrations
+            ?? resolution.eventNarrations,
           npcReply: confirmedTurnNarration.npcReply ?? resolution.npcReply,
         };
         legacyMainPathExitCoordination.storyNodeAuthority = 'confirmed_facts_narrator';
@@ -1257,6 +1272,7 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
           timestamp: minuteLabel(resolution.finalState.minute),
           actionNarration: confirmedTurnNarration.actionNarration,
           ambientNarration: confirmedTurnNarration.ambientNarration,
+          eventNarrations: confirmedTurnNarration.eventNarrations,
         })
       : materialNodes;
     const storyNodes = [

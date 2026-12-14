@@ -234,3 +234,58 @@ assert(
   useGameStore.getState().frontendState.sidebar?.threat.level === 42,
   'the deferred SidebarAgent response should update the matching committed turn',
 );
+
+resetStore();
+const conflictSessionId = useGameStore.getState().frontendState.gameSessionId;
+useGameStore.setState({
+  frontendState: {
+    ...useGameStore.getState().frontendState,
+    stateVersion: 4,
+  },
+});
+const conflictRequests: Array<{ inputStateVersion?: number }> = [];
+let conflictAttempt = 0;
+globalThis.fetch = (async (_url, init) => {
+  conflictAttempt += 1;
+  const body = JSON.parse(String(init?.body ?? '{}'));
+  conflictRequests.push(body);
+  if (conflictAttempt === 1) {
+    return new Response(JSON.stringify({
+      error: 'state_version_conflict',
+      gameSessionId: conflictSessionId,
+      inputStateVersion: 4,
+      authoritativeStateVersion: 5,
+      authoritativeLoopId: `session.${conflictSessionId}.run.2`,
+      coreState: { minute: 1390 },
+      time: '23:10',
+      phase: 'investigating',
+      clues: [],
+      ending: null,
+    }), {
+      status: 409,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
+  return new Response(JSON.stringify({
+    ...turnResponse,
+    gameSessionId: conflictSessionId,
+    inputStateVersion: 5,
+    outputStateVersion: 6,
+  }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}) as typeof fetch;
+const conflictResult = await useGameStore.getState().submitAction('检查门锁');
+assert(conflictResult !== null, 'a stale turn should be synchronized and retried once');
+assert(conflictRequests.length === 2, 'the conflict must trigger exactly one retry');
+assert(conflictRequests[0].inputStateVersion === 4, 'the first request should use the stale version');
+assert(conflictRequests[1].inputStateVersion === 5, 'the retry must use the authoritative version');
+assert(
+  useGameStore.getState().frontendState.stateVersion === 6,
+  'the successful retry should commit the new authoritative version',
+);
+assert(
+  useGameStore.getState().frontendState.storyLog.filter(node => node.type === 'player_input').length === 1,
+  'conflict recovery must not duplicate the player input',
+);

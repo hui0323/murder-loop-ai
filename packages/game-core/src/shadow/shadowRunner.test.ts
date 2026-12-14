@@ -594,10 +594,12 @@ function registrations(
       .canonicalStoryMaterial
       ?.map((material) => material.id),
     [
-      'material.handoff_2347',
-      'material.room_403_receipt',
-      'material.lin_yue_retracted_message',
-      'material.fake_store_call',
+      'material.package_identity_and_ledger',
+      'material.door_scratch',
+      'material.linyue_warning',
+      'material.safe_external_assist',
+      'material.handoff_recording',
+      'material.simplified_endings',
     ],
   );
   assert.equal(specialistProjections.length, 7, 'all Specialists still run on conservative projections');
@@ -607,7 +609,7 @@ function registrations(
     'no Specialist may receive raw input during compiler fallback',
   );
   assert.equal(
-    specialistProjections.some(({ projection }) => JSON.stringify(projection).includes('material.handoff_2347')),
+    specialistProjections.some(({ projection }) => JSON.stringify(projection).includes('material.package_identity_and_ledger')),
     false,
     'authored story material must remain scoped to the Main World Model',
   );
@@ -615,7 +617,7 @@ function registrations(
     (specialistProjections.find(({ id }) => id === 'clue-specialist')?.projection as {
       clueDefinitions?: Array<{ id: string }>;
     }).clueDefinitions?.map((definition) => definition.id),
-    ['wrong_package', 'package_contents', 'package_photo', 'linyue_has_photo'],
+    ['wrong_package', 'package_contents', 'package_photo', 'linyue_has_photo', 'door_scratch', 'li_warning_to_linyue', 'handoff_recording'],
     'Clue Specialist must receive the deterministic clue registry it is allowed to propose.',
   );
   assert.ok(wave.turnBrief?.compilerVersion.includes('fallback'));

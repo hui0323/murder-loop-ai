@@ -77,8 +77,8 @@ assert.equal(prepared.playerResult.state.room.front_door.state.chainLocked, true
 assert.equal(prepared.playerResult.state.room.front_door.state.barricaded, true);
 assert.equal(prepared.playerResult.state.room.chair.state.movedToDoor, true);
 assert.equal(prepared.playerResult.state.playerHolding, 'phone_charger');
-assert.equal(prepared.playerResult.state.minute, before.minute + 5);
-assert(prepared.playerResult.state.phoneBattery < before.phoneBattery);
+assert.equal(prepared.playerResult.state.minute, before.minute + 10);
+assert.equal(prepared.playerResult.state.phoneBattery, before.phoneBattery, 'passive battery drain is disabled');
 assert.equal(prepared.playerResult.state.room.phone.state.battery, prepared.playerResult.state.phoneBattery);
 assert.deepEqual(prepared.playerResult.state.clues, before.clues, 'phase 3 cannot write clues');
 assert.deepEqual(prepared.playerResult.state.killerKnowledge, before.killerKnowledge, 'phase 3 cannot write Killer Knowledge');
@@ -351,9 +351,9 @@ assert.equal(interiorObservation.status, 'prepared');
 if (interiorObservation.status !== 'prepared') throw new Error('expected package contents inspection');
 assert.equal(interiorObservation.playerResult.state.room.package.state.opened, true);
 assert.equal(interiorObservation.playerResult.state.evidencePhase, 'package_opened');
-assert.match(interiorObservation.playerResult.text, /旧书/);
-assert.match(interiorObservation.playerResult.text, /药板/);
-assert.match(interiorObservation.playerResult.text, /数字纸条/);
+assert.match(interiorObservation.playerResult.text, /旧笔记本/);
+assert.match(interiorObservation.playerResult.text, /账页/);
+assert.match(interiorObservation.playerResult.text, /23:47/);
 assert(
   interiorObservation.playerResult.domainEvents.some((event) => (
     event.eventType === 'package_opened'
@@ -366,22 +366,22 @@ assert.equal(interiorObservation.playerResult.state.room.package_numeric_note?.v
 
 const packageItemCases = [
   {
-    raw: '检查旧书',
+    raw: '检查旧笔记本',
     target: 'package_old_book',
     expected: /掏空|夹层/,
     forbidden: /药板|数字纸条/,
   },
   {
-    raw: '检查药板',
+    raw: '检查账页',
     target: 'package_medicine_blister',
-    expected: /铝箔|药片/,
-    forbidden: /旧书|数字纸条/,
+    expected: /房号|金额/,
+    forbidden: /旧笔记本|23:47/,
   },
   {
-    raw: '检查数字纸条',
+    raw: '检查23:47纸条',
     target: 'package_numeric_note',
-    expected: /数字|含义/,
-    forbidden: /旧书|药板/,
+    expected: /23:47|货必须到/,
+    forbidden: /旧笔记本|账页/,
   },
 ] as const;
 
@@ -672,8 +672,11 @@ const batteryDeathBoundary = prepareLowRiskTurn({
   state: depletedBatteryState,
   brief: brief([action('wait-low-battery', 'wait', ['player'])]),
 });
-assert.equal(batteryDeathBoundary.status, 'not_eligible');
-if (batteryDeathBoundary.status === 'not_eligible') assert.equal(batteryDeathBoundary.reason, 'high_risk_boundary');
+assert.equal(batteryDeathBoundary.status, 'prepared', 'low battery no longer blocks a turn');
+if (batteryDeathBoundary.status === 'prepared') {
+  assert.equal(batteryDeathBoundary.playerResult.state.phoneBattery, 1);
+  assert.equal(batteryDeathBoundary.playerResult.state.phoneFunctional, true);
+}
 
 const deadlineState = structuredClone(state);
 deadlineState.minute = DEADLINE_MINUTE - 1;
@@ -697,8 +700,13 @@ assert.equal(
 if (phaseFiveDeadlinePreparation.status === 'prepared') {
   assert.equal(
     phaseFiveDeadlinePreparation.playerResult.state.phase,
-    'post_2347_escalation',
-    'a confirmed turn reaching 23:47 must progress through the phase machine without regressing',
+    'death',
+    'the simplified first loop must end with the authored teaching death',
+  );
+  assert.equal(
+    phaseFiveDeadlinePreparation.playerResult.state.ending,
+    'death',
+    'the deadline outcome must be committed by the deterministic storylet director',
   );
 }
 

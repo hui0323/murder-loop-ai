@@ -354,7 +354,7 @@ async function testParserTimeCostCanAdvanceUpToFiveMinutes() {
 
 async function testStoryNodeShortCircuitIsLegacyOnly() {
   const state = createInitialGameState();
-  state.phoneBattery = 20;
+  state.phoneBattery = 1;
   state.phoneFunctional = true;
   const parseAction = async (): Promise<ActionPlan> => ({
     id: 'plan-call',
@@ -379,24 +379,20 @@ async function testStoryNodeShortCircuitIsLegacyOnly() {
   const resolution = await resolveLegacyTurnHarness(state, '打电话给林越', harness);
   const traceEvents = harness.dispatcher.getTrace().map((entry) => entry.eventType);
 
-  assert.equal(resolution.playerResult.title, '手机快没电了');
-  assert.equal(resolution.playerResult.timePassed, 0);
-  assert.equal(resolution.finalState.minute, state.minute);
-  assert.ok(resolution.finalState.clues.some((clue) => clue.id === 'battery_critical'));
-  assert.ok(resolution.recommendedActions?.some((action) => action.label.includes('充电')));
-  assert.equal(resolution.finalState.world?.minute, resolution.finalState.minute);
-  assert.ok(!traceEvents.includes('ActionParsed'));
-  assert.ok(!traceEvents.includes('RulesApplied'));
-  assert.ok(!traceEvents.includes('NarrationRequested'));
+  assert.notEqual(resolution.playerResult.title, '手机快没电了');
+  assert.equal(resolution.finalState.minute > state.minute, true);
+  assert.equal(resolution.finalState.clues.some((clue) => clue.id === 'battery_critical'), false);
+  assert.equal(resolution.finalState.phoneBattery, 1, 'passive battery drain is disabled');
+  assert.equal(resolution.finalState.phoneFunctional, true);
+  assert.ok(traceEvents.includes('ActionParsed'));
+  assert.ok(traceEvents.includes('RulesApplied'));
+  assert.ok(traceEvents.includes('NarrationRequested'));
 
   const formalHarness = createHarness({ parseAction });
   const formalResolution = await resolveTurnHarness(state, '打电话给林越', formalHarness);
   const formalTraceEvents = formalHarness.dispatcher.getTrace().map((entry) => entry.eventType);
   assert.equal(formalResolution.finalState.minute > state.minute, true);
-  assert.equal(
-    formalResolution.finalState.clues.some((clue) => clue.id === 'battery_critical'),
-    false,
-  );
+  assert.equal(formalResolution.finalState.clues.some((clue) => clue.id === 'battery_critical'), false);
   assert.ok(formalTraceEvents.includes('ActionParsed'));
   assert.ok(formalTraceEvents.includes('RulesApplied'));
 }

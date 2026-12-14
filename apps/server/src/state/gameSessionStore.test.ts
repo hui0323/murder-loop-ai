@@ -55,6 +55,7 @@ const stale = sessions.open({
 assert.equal(stale.status, 'conflict');
 if (stale.status !== 'conflict') throw new Error('Expected stale version zero to be rejected.');
 assert.equal(stale.authoritativeStateVersion, 1);
+assert.equal(stale.state.minute, initial.minute + 1, 'conflicts must expose the authoritative state for client recovery');
 
 const current = sessions.open({
   gameSessionId: 'session-a',

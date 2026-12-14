@@ -71,7 +71,7 @@ export const useGameStore = create<GameStore>((set, get) => {
     }, 0);
   };
 
-  const submit = async (text: string, recommendationId?: string) => {
+  const submit = async (text: string, recommendationId?: string, retryOnConflict = true) => {
     const input = text.trim();
     const current = get().frontendState;
     if (!input || get().inputBusy || current.ending) return null;
@@ -98,6 +98,22 @@ export const useGameStore = create<GameStore>((set, get) => {
       deferSidebarUpdate(result);
       return result;
     } catch (error) {
+      if (
+        retryOnConflict
+        && error instanceof HarnessTurnRequestError
+        && error.code === 'state_version_conflict'
+      ) {
+        const conflict = error.payload as HarnessTurnResponse | undefined;
+        if (conflict?.coreState && Number.isInteger(conflict.authoritativeStateVersion)) {
+          const synchronized = applyHarnessTurnResponse(current, {
+            ...conflict,
+            outputStateVersion: conflict.authoritativeStateVersion,
+          });
+          setAndPersist(set, synchronized);
+          set({ inputBusy: false });
+          return submit(text, recommendationId, false);
+        }
+      }
       const errorState = applyHarnessTurnResponse(pendingState, {}, error);
       setAndPersist(set, errorState);
       set({

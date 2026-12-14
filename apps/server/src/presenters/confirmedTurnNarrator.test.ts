@@ -85,9 +85,9 @@ const adapters: AiAdapters = {
 };
 
 const narrated = await narrateConfirmedTurn(resolution, adapters);
-assert.match(narrated.actionNarration?.text ?? '', /旧书/);
-assert.match(narrated.actionNarration?.text ?? '', /药板/);
-assert.match(narrated.actionNarration?.text ?? '', /数字纸条/);
+assert.match(narrated.actionNarration?.text ?? '', /旧笔记本/);
+assert.match(narrated.actionNarration?.text ?? '', /账页/);
+assert.match(narrated.actionNarration?.text ?? '', /23:47/);
 assert.match(narrated.actionNarration?.text ?? '', /获得.*线索/);
 assert(
   narrated.warnings.some((warning) => warning.includes('missing confirmed package contents')),
@@ -173,7 +173,7 @@ const medicineState = structuredClone(state);
 medicineState.room.package_medicine_blister.visible = true;
 medicineState.room.package_medicine_blister.inspected = true;
 medicineState.room.package_medicine_blister.state.detailsChecked = true;
-const medicineSummary = '你拿起药板仔细检查。铝箔有撕开的痕迹，剩余药片上没有可辨认的品牌或药名；除此之外，没有发现新的编号或异常。';
+const medicineSummary = '你展开手写账页，上面记录着房号、金额和交接时间，多笔记录都指向陈怀民负责的出租房。';
 const medicineResolution: TurnResolution = {
   ...resolution,
   plan: {
@@ -223,9 +223,9 @@ const medicineNarration = await narrateConfirmedTurn(medicineResolution, {
   narrateAmbient: adapters.narrateAmbient,
 });
 const medicineNarrationText = `${medicineNarration.actionNarration?.title ?? ''}${medicineNarration.actionNarration?.text ?? ''}`;
-assert.match(medicineNarrationText, /药板/);
-assert.match(medicineNarrationText, /铝箔|药片/);
-assert.doesNotMatch(medicineNarrationText, /旧书|数字纸条|打开.*包裹/);
+assert.match(medicineNarrationText, /账页/);
+assert.match(medicineNarrationText, /房号|金额/);
+assert.doesNotMatch(medicineNarrationText, /药板|数字纸条|打开.*包裹/);
 assert(
   medicineNarration.warnings.some((warning) => warning.includes('package_medicine_blister')),
   'a repeated package overview must be rejected for a medicine-blister inspection',

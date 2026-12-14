@@ -149,17 +149,12 @@ function applyPlayerActionsInternal(
   const texts: string[] = [];
   let title = '行动开始';
   let tone: RuleResult['tone'] = 'neutral';
-  let phoneChargedThisTurn = false;
-
   if (state.ending) {
     return { title: '循环已经结束', text: '这一轮已经抵达结局。', tone: 'system', addedClues, timePassed: 0, threatDelta, events: [event('ending', 'loop', '这一轮已经抵达结局。')], state };
   }
 
   applyPlayerDomainEventsToState(state, domainEvents, { addedClues });
-  phoneChargedThisTurn = domainEvents.some(
-    (domainEvent) => domainEvent.eventType === 'item_used' && domainEvent.payload?.itemId === 'phone_charger',
-  );
-
+  // Phone state changes now require an explicit event, never passive battery drain.
   for (const action of plan.actions) {
     complexityCost += action.timeCost;
     threatDelta += Math.max(0, action.noise - 1);
@@ -169,7 +164,7 @@ function applyPlayerActionsInternal(
         if (action.target === 'package') {
           title = '包裹不是我的';
           tone = 'clue';
-          texts.push(`检查包裹：纸箱已被拖到台灯下；旧书、药板和数字纸条暴露；新增线索：${clueBook.wrong_package.title}。`);
+          texts.push(`检查包裹：面单收件人是李汶涛，旧笔记本夹层里藏着账页和圈出的23:47；新增线索：${clueBook.wrong_package.title}。`);
         } else if (action.target === 'front_door') {
           title = '锁芯有划痕';
           tone = 'clue';
@@ -186,7 +181,7 @@ function applyPlayerActionsInternal(
       case 'preserve_evidence':
         title = '照片留下来了';
         tone = 'clue';
-        texts.push('保存证据：快递面单、旧书、药板和数字纸条被拍照；快门声已尽量压低。');
+        texts.push('保存证据：快递面单、旧笔记本、手写账页和圈出的23:47被拍照；快门声已尽量压低。');
         break;
       case 'communicate':
         if (action.target === 'linyue') {
@@ -398,31 +393,7 @@ function applyPlayerActionsInternal(
       event('state_change', 'time', compressedTime ? '一连串动作被压缩在短短几分钟内完成；电子钟只往后跳了一小格。' : '墙上的电子钟往后跳了一小段；走廊里的动静比刚才更靠近房门。', ['电子钟', '走廊声']),
     ],
   } satisfies Omit<RuleResult, 'state'>;
-  // ---- 手机电量管理 ----
-  if (state.phoneFunctional) {
-    if (!phoneChargedThisTurn) {
-      const perMin = state.room.phone?.state?.recording ? 3 : 1.5;
-      state.phoneBattery = Math.max(0, state.phoneBattery - Math.round(perMin * timePassed));
-    }
-    // 同步到 room.phone.state 供旧逻辑读取
-    if (state.room.phone?.state) {
-      (state.room.phone.state as any).battery = state.phoneBattery;
-    }
-    if (state.phoneBattery <= 0) {
-      state.phoneFunctional = false;
-      if (state.room.phone?.state) {
-        state.room.phone.state.recording = false;
-        state.room.phone.state.muted = true;
-      }
-      return markEnding(
-        state,
-        'death',
-        'phone_battery_depleted',
-        '手机黑屏',
-        '屏幕最后闪了一下，红色电池图标熄灭。报警、录音、照片和外界的声音一起断掉。房间重新变成一座孤岛，而门外的人还在。',
-      );
-    }
-  }
+  if (state.room.phone?.state) state.room.phone.state.battery = state.phoneBattery;
   pushEntry(state, result);
   return { ...result, state };
 }

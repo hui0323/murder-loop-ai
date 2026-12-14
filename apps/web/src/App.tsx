@@ -353,7 +353,7 @@ export default function App() {
           <div className="relative">
             {/* Soft gradient fade for text going behind input */}
             <div className="absolute -top-12 left-0 right-0 h-12 bg-gradient-to-t from-[#0c0c0e] to-transparent pointer-events-none" />
-            {state.phase === 'death' || (state.ending && state.phase !== 'loop_started') ? (
+            {state.phase === 'death' || (state.ending && state.phase !== 'loop_started' && state.endingReason !== 'police_arrived_with_evidence') ? (
               <div className="z-10 shrink-0 bg-gradient-to-t from-[#08080a] to-transparent px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-8 md:px-12 md:pb-10 md:pt-20">
                 <div className="max-w-2xl mx-auto text-center flex flex-col items-center gap-3">
                   <p className="text-red-400/80 font-serif text-lg tracking-wide">

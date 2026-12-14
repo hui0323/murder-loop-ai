@@ -33,7 +33,7 @@ interface SidebarProps {
   turnTiming?: TurnTimingState;
 }
 
-const STORY_BG = '你叫沈知夏，今天刚搬进青荷公寓 503。傍晚，房东陈怀民把钥匙交给你；维修工林越来检查过煤气管道。现在你在 23:00 醒来，后脑钝痛，桌上有一个被拆开一半的陌生纸箱。你只记得潮湿纸箱的霉味和一句压低的“东西呢？”。第一轮中，你在 23:47 死亡，又带着模糊记忆回到这里。';
+const STORY_BG = '你叫沈知夏，今天刚搬进青荷公寓 503。傍晚，房东陈怀民把钥匙交给你；维修工林越来检查过煤气管道。现在你在 23:00 醒来，桌上有一个陌生纸箱。李汶涛留下的账页指向23:47，陈怀民则想在那之前取回包裹。你可以调查、向外留证并提前防守；死亡不是预定剧情。';
 
 export function NewBadge() {
   return (
@@ -91,8 +91,8 @@ export function InventoryItem({ sidebar }: InventoryItemProps) {
         )}
       </div>
       <p className="font-sans text-xs text-zinc-500">
-        电量 {sidebar?.phone.battery ?? 60}%
-        {sidebar?.phone.recording ? ' · 录音中' : ''}
+        {sidebar?.phone.recording ? '录音中' : '可用'}
+        {sidebar?.phone.muted ? ' · 已静音' : ''}
         {sidebar?.phone.muted ? ' · 已静音' : ''}
         {(sidebar?.phone.newMessages?.length ?? 0) > 0 ? ` · ${sidebar!.phone.newMessages.length} 条新消息` : ''}
       </p>

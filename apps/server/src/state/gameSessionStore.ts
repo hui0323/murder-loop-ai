@@ -23,6 +23,7 @@ export type OpenGameSessionResult = {
   gameSessionId: string;
   authoritativeLoopId: string;
   authoritativeStateVersion: number;
+  state: GameState;
 };
 
 export interface GameSessionStore {
@@ -53,6 +54,7 @@ export function createInMemoryGameSessionStore(): GameSessionStore {
           gameSessionId: input.gameSessionId,
           authoritativeLoopId: snapshot.loopId,
           authoritativeStateVersion: snapshot.stateVersion,
+          state: snapshot.state,
         };
       }
 

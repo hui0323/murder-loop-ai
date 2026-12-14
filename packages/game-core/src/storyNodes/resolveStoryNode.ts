@@ -150,46 +150,7 @@ export const storyNodes: StoryNodeDefinition[] = [
       };
     },
   },
-  {
-    id: 'story_battery_critical',
-    priority: 2,
-    resolve: (state, plan) => {
-      if (hasClue(state, 'battery_critical')) return null;
-      if (!state.phoneFunctional) return null;
-      if (state.phoneBattery > 25) return null;
-      if (!isUsingPhone(plan)) return null;
-
-      return {
-        storyNodeId: 'story_battery_critical',
-        title: '手机快没电了',
-        text: [
-          '屏幕右上角跳出低电量提示。',
-          '红色电池图标像一枚倒计时。',
-          '房间里的充电器还在，但如果手机彻底关机，报警、核验身份和对外求助都会一起断掉。',
-        ].join('\n\n'),
-        tone: 'clue',
-        addedClueIds: ['battery_critical'],
-        recommendedActions: [
-          {
-            id: 'charge_phone_now',
-            label: '立刻找到房间里的充电器，把手机接上电源。',
-            rationale: '手机没电后会切断报警、核验身份和对外求助。',
-            intent: 'inspect',
-            target: 'room',
-          },
-          {
-            id: 'prioritize_critical_phone_tasks',
-            label: '充电期间保持手机可用，优先完成报警、身份核验和关键证据备份。',
-            rationale: '电量恢复前，手机能力仍然是最脆弱的生存资源。',
-            intent: 'preserve_evidence',
-            target: 'phone',
-          },
-        ],
-        timePassed: 0,
-        threatDelta: 0,
-      };
-    },
-  },
+  // Passive battery depletion is intentionally not a story mechanic.
   {
     id: 'story_room_403_receipt',
     priority: 3,

@@ -9,7 +9,7 @@ function normalizeForCompare(text: string) {
 }
 
 function splitSentences(paragraph: string) {
-  const matches = paragraph.match(/[^。！？!?]+[。！？!?]?/g);
+  const matches = paragraph.match(/[^。！？!?]+[。！？!?]?[”’"']?/g);
   return matches?.map((sentence) => sentence.trim()).filter(Boolean) ?? [paragraph.trim()].filter(Boolean);
 }
 

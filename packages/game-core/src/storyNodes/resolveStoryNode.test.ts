@@ -63,25 +63,17 @@ function addClue(state: GameState, clueId: string) {
   state.clues.push(clue);
 }
 
-function testBatteryCriticalReturnsChargingRecommendation() {
+function testPassiveBatteryLevelDoesNotCreateStoryNode() {
   const state = createInitialGameState();
-  state.phoneBattery = 20;
+  state.phoneBattery = 1;
   state.phoneFunctional = true;
 
   const resolution = resolveStoryNode(state, planForPhoneUse());
 
-  assert.ok(resolution);
-  assert.equal(resolution.storyNodeId, 'story_battery_critical');
-  assert.equal(resolution.timePassed, 0);
-  assert.equal(resolution.threatDelta, 0);
-  assert.deepEqual(resolution.addedClueIds, ['battery_critical']);
-  assert.ok(
-    resolution.recommendedActions.some((action) => action.label.includes('充电器') || action.label.includes('充电')),
-    'battery_critical should recommend charging before further phone use',
-  );
+  assert.equal(resolution, null, 'passive battery level must not create a story event');
 }
 
-testBatteryCriticalReturnsChargingRecommendation();
+testPassiveBatteryLevelDoesNotCreateStoryNode();
 
 function testStoryNodeIdsAreDistinctFromClueIds() {
   for (const node of storyNodes) {
@@ -93,9 +85,8 @@ function testStoryNodeIdsAreDistinctFromClueIds() {
   state.phoneFunctional = true;
   const resolution = resolveStoryNode(state, planForPhoneUse());
 
-  assert.ok(resolution);
   assert.ok(
-    !resolution.addedClueIds.includes(resolution.storyNodeId),
+    !resolution || !resolution.addedClueIds.includes(resolution.storyNodeId),
     'storyNodeId should not reuse a clue id',
   );
 }

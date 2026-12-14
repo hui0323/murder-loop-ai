@@ -526,7 +526,7 @@ export function applyPlayerDomainEventsToState(
             if (index > 0) state.player.injury = injuryOrder[index - 1];
           }
         } else if (itemId === 'phone_charger') {
-          state.phoneBattery = Math.min(61, state.phoneBattery + 30);
+          state.phoneBattery = 100;
           state.phoneFunctional = true;
           if (state.room.phone_charger?.state) state.room.phone_charger.state.pluggedIn = true;
           if (state.room.phone?.state) state.room.phone.state.battery = state.phoneBattery;
