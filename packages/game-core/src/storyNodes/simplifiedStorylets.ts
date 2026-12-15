@@ -1,7 +1,7 @@
 import type { ProposedEvent, TurnBrief } from '@murder-loop-ai/ai-contracts';
 import { DEADLINE_MINUTE, type GameState, type NarrationChannel, type RuleEvent } from '@murder-loop-ai/shared';
 import { markEnding } from '../rules/endingRules';
-import { EXTERNAL_ASSISTANT_ID, resolveExternalAssistantReplies } from '../sideActions/externalServices';
+import { resolveExternalServiceReplies } from '../sideActions/externalServices';
 
 export interface SimplifiedStoryletClue {
   id: 'li_warning_to_linyue' | 'handoff_recording';
@@ -88,15 +88,15 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
   const currentRoute = () => state.route && state.route !== 'undecided'
     ? state.route
     : isDoorSecured() ? 'fortify' : 'undecided';
+  const canSurrender = () => currentRoute() === 'undecided' || currentRoute() === 'fortify';
   const isCompletedAct = (action: TurnBrief['orderedActions'][number]) => {
-    if (action.operation === 'communicate' && currentRoute() === 'undecided') {
+    if (action.operation === 'communicate' && canSurrender()) {
       if (simplifiedRouteChoiceForAction(action) === 'surrender') return true;
     }
     if (action.operation !== 'act') return false;
-    if (currentRoute() === 'undecided') {
-      const choice = simplifiedRouteChoiceForAction(action);
-      if (choice === 'surrender' || (choice === 'leave' && state.minute >= 23 * 60 + 35)) return true;
-    }
+    const choice = simplifiedRouteChoiceForAction(action);
+    if (choice === 'surrender' && canSurrender()) return true;
+    if (choice === 'leave' && currentRoute() === 'undecided' && state.minute >= 23 * 60 + 35) return true;
     return aiOutcomes.some((event) => (
       event.status === 'completed'
       && event.sourceActionIds.includes(action.actionId)
@@ -117,13 +117,13 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
   };
 
   // External services are Host-owned Side Actions, never director-selected NPCs.
-  for (const reply of resolveExternalAssistantReplies(state, brief)) {
+  for (const reply of resolveExternalServiceReplies(state, brief)) {
     push(reply.id, {
       eventType: 'external_service_response',
       kind: 'information_transfer',
       actorId: reply.actorId,
       operation: 'respond',
-      targetIds: [EXTERNAL_ASSISTANT_ID],
+      targetIds: [reply.subject],
       subject: reply.subject,
       summary: reply.summary,
       facts: reply.facts,
@@ -201,9 +201,10 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
   // Generic completed acts can produce only two explicitly modeled outcomes.
   for (const action of brief.orderedActions) {
     if (!isCompletedAct(action)) continue;
-    const routeChoice = currentRoute() === 'undecided'
-      ? simplifiedRouteChoiceForAction(action)
-      : undefined;
+    const choice = simplifiedRouteChoiceForAction(action);
+    const routeChoice = choice === 'surrender' && canSurrender()
+      ? choice
+      : currentRoute() === 'undecided' ? choice : undefined;
     if (routeChoice === 'leave' && state.minute >= 23 * 60 + 35) {
       flags.playerReachedSafety = true;
       state.route = 'leave';

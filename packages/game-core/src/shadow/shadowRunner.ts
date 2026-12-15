@@ -466,12 +466,19 @@ function buildCompactPlayerContext(
 ): CompactPlayerContext {
   const entityAliasIndex: Record<string, string[]> = {};
   for (const roomObject of Object.values(state.room)) {
-    entityAliasIndex[roomObject.id] = [roomObject.id];
-    entityAliasIndex[roomObject.name] = [roomObject.id];
+    entityAliasIndex[roomObject.id] = roomObject.id === 'package'
+      ? [roomObject.id, roomObject.name, '纸箱', '箱子', '那个箱子']
+      : [roomObject.id, roomObject.name];
   }
+  entityAliasIndex.chen_huaimin = ['chen_huaimin', '陈怀民', '房东', '门外的人'];
   entityAliasIndex.external_assistant = [
     'external_assistant', '豆包', 'AI助手', '手机助手', '智能助手',
   ];
+  entityAliasIndex.social_feed = ['social_feed', '小红书', '社交平台'];
+  entityAliasIndex.web_search = ['web_search', '浏览器', '搜索', '百度', '谷歌'];
+  const chenKnownAtDoor = Object.keys(state.storyFlags ?? {}).some((key) => (
+    key.startsWith('storylet.chen.')
+  ));
   return {
     facts: knowledge.player.facts,
     availableAssets: listPlayerAvailableAssets(state),
@@ -488,11 +495,21 @@ function buildCompactPlayerContext(
       'wait',
       ...(state.phoneFunctional ? ['photograph', 'record'] : []),
     ],
-    activeCommunicationActorIds: ['lin_yue', 'police_dispatch', 'chen_huaimin', 'external_assistant'],
+    activeCommunicationActorIds: [
+      'lin_yue', 'police_dispatch', 'chen_huaimin',
+      'external_assistant', 'social_feed', 'web_search',
+    ],
     recentConfirmedEventIds: (state.world?.events ?? []).slice(-5).map((event) => event.id),
     entityAliasIndex,
-    recentReferenceCandidates: [],
-    phaseSummary: `${state.phase} at minute ${state.minute}`,
+    recentReferenceCandidates: [
+      ...(state.room.package.visible
+        ? [{ originalText: '桌上的包裹（那个箱子）', entityIds: ['package'] }]
+        : []),
+      ...(chenKnownAtDoor
+        ? [{ originalText: '门外的陈怀民（房东）', entityIds: ['chen_huaimin'] }]
+        : []),
+    ],
+    phaseSummary: `${state.phase} at minute ${state.minute}${chenKnownAtDoor ? '；陈怀民已确认在503门外' : ''}`,
   };
 }
 

@@ -162,6 +162,7 @@ function registrations(
 
 {
   const state = createInitialGameState();
+  state.storyFlags = { 'storylet.chen.first_claim': true };
   const before = JSON.stringify(state);
   const turnEnvelope = envelope(new Date(Date.now() + 2_000).toISOString());
   const started: string[] = [];
@@ -181,6 +182,13 @@ function registrations(
         'Semantic Compiler must receive a read-only projection of the player assets.',
       );
       assert(context?.signal);
+      assert.ok(request.playerContext.recentReferenceCandidates.some((candidate) => (
+        candidate.entityIds.includes('package')
+      )));
+      assert.ok(request.playerContext.recentReferenceCandidates.some((candidate) => (
+        candidate.entityIds.includes('chen_huaimin')
+      )));
+      assert.match(request.playerContext.phaseSummary, /陈怀民已确认在503门外/);
       return { status: 'compiled' as const, brief: brief(turnEnvelope) };
     },
   };

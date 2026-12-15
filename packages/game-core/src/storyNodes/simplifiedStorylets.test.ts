@@ -338,6 +338,32 @@ function testEarlyHandoffOutcomes() {
   assert.match(opened.ambient?.text ?? '', /封条|勒住/);
   assert.equal(opened.highRiskDecisions?.[0]?.decision, 'pass');
 
+  const fortifiedState = createInitialGameState();
+  fortifiedState.minute = 23 * 60 + 12;
+  fortifiedState.route = 'fortify';
+  fortifiedState.room.front_door.state.locked = true;
+  fortifiedState.room.front_door.state.chainLocked = true;
+  fortifiedState.room.package.state.opened = true;
+  const fortifiedBrief = brief('act', ['package', 'chen_huaimin']);
+  const handoffAction = fortifiedBrief.orderedActions[0];
+  handoffAction.dependsOnActionIds = ['action-open-door'];
+  handoffAction.originalSpan = { start: 0, end: 14, text: '我打开门，把那个箱子交给他' };
+  fortifiedBrief.orderedActions.unshift({
+    ...handoffAction,
+    actionId: 'action-open-door',
+    operation: 'open_door',
+    targetIds: ['front_door'],
+    dependsOnActionIds: [],
+    originalSpan: { start: 0, end: 4, text: '我打开门' },
+  });
+  const fortified = prepared(fortifiedState, fortifiedBrief);
+  assert.equal(fortified.playerResult.state.route, 'surrender');
+  assert.equal(fortified.playerResult.state.ending, 'death');
+  assert.equal(fortified.playerResult.state.endingReason, 'opened_package_handoff');
+  assert.equal(fortified.playerResult.state.room.front_door.state.opened, true);
+  assert.equal(fortified.playerResult.state.room.front_door.state.locked, false);
+  assert.equal(fortified.playerResult.state.room.front_door.state.chainLocked, false);
+
   const sealedState = createInitialGameState();
   sealedState.minute = 23 * 60 + 12;
   sealedState.room.package.state.opened = false;
@@ -346,6 +372,45 @@ function testEarlyHandoffOutcomes() {
   assert.equal(sealed.playerResult.state.ending, 'escaped_no_evidence');
   assert.notEqual(sealed.playerResult.state.ending, 'death');
   console.log('simplifiedStorylets: early handoff outcomes passed');
+}
+
+function testRealCompiledHandoffStructure() {
+  const state = createInitialGameState();
+  state.minute = 23 * 60 + 12;
+  state.route = 'fortify';
+  state.room.front_door.state.locked = true;
+  state.room.front_door.state.chainLocked = true;
+  state.room.package.state.opened = true;
+  state.storyFlags = { 'storylet.chen.first_claim': true };
+  const turnBrief = brief('act', ['package']);
+  const handoff = turnBrief.orderedActions[0];
+  handoff.method = '把包裹交给对方';
+  handoff.dependsOnActionIds = ['action-open-door'];
+  handoff.originalSpan = { start: 5, end: 11, text: '把那个箱子给' };
+  turnBrief.orderedActions.unshift({
+    ...handoff,
+    actionId: 'action-open-door',
+    targetIds: ['front_door'],
+    method: '打开入户门',
+    dependsOnActionIds: [],
+    originalSpan: { start: 1, end: 4, text: '打开门' },
+  });
+  turnBrief.ambiguities = [{
+    id: 'ambiguity-1',
+    originalSpan: { start: 10, end: 11, text: '给' },
+    description: '“他”没有明确指向可确认的收件人',
+    impact: 'state',
+    requiresClarification: true,
+  }];
+  const result = prepared(state, turnBrief);
+  assert.deepEqual(result.plan.actions.map((action) => action.intent), ['open_door', 'act']);
+  assert.equal(result.plan.actions[1].target, 'package');
+  assert.equal(result.playerResult.state.route, 'surrender');
+  assert.equal(result.playerResult.state.ending, 'death');
+  assert.equal(result.playerResult.state.endingReason, 'opened_package_handoff');
+  assert.equal(result.playerResult.state.room.front_door.state.opened, true);
+  assert.equal(result.playerResult.state.room.front_door.state.locked, false);
+  console.log('simplifiedStorylets: real compiled handoff structure passed');
 }
 
 function testDeferredStoryletsApplyOnceByDomain() {
@@ -543,6 +608,43 @@ function testExternalAssistantSideAction() {
     event.id.includes('service.external_assistant.')
   )));
   console.log('simplifiedStorylets: external assistant side action passed');
+}
+
+function testPublicInformationSideActions() {
+  const state = createInitialGameState();
+  state.run = 2;
+  const clueCount = state.clues.length;
+  const killerKnowledge = structuredClone(state.killerKnowledge);
+
+  const socialBrief = brief('act', ['phone']);
+  socialBrief.orderedActions[0].originalSpan = {
+    start: 0,
+    end: 24,
+    text: '我刷一会儿小红书，看看有没有人提到这栋公寓',
+  };
+  const social = prepared(state, socialBrief);
+  assert.equal(social.plan.actions[0].intent, 'communicate');
+  assert.equal(social.plan.actions[0].target, 'social_feed');
+  assert.match(social.ambient?.text ?? '', /没有看到能核实青荷公寓503/);
+  assert.equal(social.playerResult.state.clues.length, clueCount);
+  assert.deepEqual(social.playerResult.state.killerKnowledge, killerKnowledge);
+  assert.equal(social.playerResult.state.ending, null);
+  assert.equal(storyletDomain('service.social_feed.communication-test'), 'system');
+
+  const searchBrief = brief('act', ['phone']);
+  searchBrief.orderedActions[0].originalSpan = {
+    start: 0,
+    end: 22,
+    text: '我打开浏览器，搜索青荷公寓503现在发生了什么',
+  };
+  const search = prepared(state, searchBrief);
+  assert.equal(search.plan.actions[0].intent, 'communicate');
+  assert.equal(search.plan.actions[0].target, 'web_search');
+  assert.match(search.ambient?.text ?? '', /地图和出租信息|不能证明房间里正在发生什么/);
+  assert.equal(search.playerResult.state.clues.length, clueCount);
+  assert.deepEqual(search.playerResult.state.killerKnowledge, killerKnowledge);
+  assert.equal(search.playerResult.state.ending, null);
+  console.log('simplifiedStorylets: public information side actions passed');
 }
 
 function testPoliceDispatchChangesOutcome() {
@@ -839,12 +941,14 @@ await testCompleteTruthRequiresCurrentRecording();
 testPersistentRecordingKnowledgeDoesNotReplaceNewEvidence();
 testClosedRouteChoicesAndEvidenceSemantics();
 testEarlyHandoffOutcomes();
+testRealCompiledHandoffStructure();
 testDeferredStoryletsApplyOnceByDomain();
 testGenericPackageOpeningUsesCanonicalInspection();
 testOpeningAndInspectionAreOnePlayerAction();
 testRecordingSetupIsOnePlayerAction();
 testSemanticActionTimeCosts();
 testExternalAssistantSideAction();
+testPublicInformationSideActions();
 testPoliceDispatchChangesOutcome();
 testLethalPathsRequireEntryAndCounterplay();
 testRepeatedPackageInspectionUsesKnownState();

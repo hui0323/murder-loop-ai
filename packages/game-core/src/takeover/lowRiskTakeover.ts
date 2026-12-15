@@ -33,7 +33,7 @@ import {
   type SimplifiedStoryletEvent,
 } from '../storyNodes/simplifiedStorylets';
 import { reconcileGamePhase } from '../machines/gamePhaseMachine';
-import { EXTERNAL_ASSISTANT_ID } from '../sideActions/externalServices';
+import { externalServiceIdForText } from '../sideActions/externalServices';
 import {
   evaluateOrderedActionCoverage,
   isActionTerminatingEvent,
@@ -150,6 +150,12 @@ function lowRiskOperationForAction(action: TurnBrief['orderedActions'][number]) 
   if (operation === 'act' && action.targetIds.includes('package') && inspectsPackageInterior(action)) {
     return 'inspect' as const;
   }
+  if (operation === 'act'
+    && action.targetIds.length === 1
+    && ['front_door', 'window'].includes(action.targetIds[0])
+    && /打开|开门|开窗/.test(`${action.originalSpan.text} ${action.method ?? ''}`)) {
+    return 'open_door' as const;
+  }
   return operation;
 }
 
@@ -183,10 +189,71 @@ function resolveUnambiguousPackageReferences(state: GameState, brief: TurnBrief)
   };
 }
 
+function resolveUnambiguousDoorHandoff(state: GameState, brief: TurnBrief): TurnBrief {
+  if (state.policePhase === 'arrived') return brief;
+  const chenKnownAtDoor = Object.keys(state.storyFlags ?? {}).some((key) => (
+    key.startsWith('storylet.chen.')
+  ));
+  if (!chenKnownAtDoor) return brief;
+  const doorOpened = state.room.front_door.state.opened === true
+    || brief.orderedActions.some((action) => (
+      action.targetIds.includes('front_door')
+      && /打开|开门/.test(`${action.originalSpan.text} ${action.method ?? ''}`)
+    ));
+  if (!doorOpened) return brief;
+
+  const resolvedActionIds = new Set<string>();
+  const orderedActions = brief.orderedActions.map((action) => {
+    if (action.operation !== 'act' || !action.targetIds.includes('package')) return action;
+    if (action.targetIds.includes('chen_huaimin')) return action;
+    const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
+    if (!/包裹|纸箱|箱子/.test(text) || !/交给|递给|还给|交出|给/.test(text)) return action;
+    resolvedActionIds.add(action.actionId);
+    return { ...action, targetIds: [...new Set([...action.targetIds, 'chen_huaimin'])] };
+  });
+  if (resolvedActionIds.size === 0) return brief;
+  return {
+    ...brief,
+    orderedActions,
+    ambiguities: brief.ambiguities.map((ambiguity) => {
+      if (!ambiguity.requiresClarification) return ambiguity;
+      const resolved = brief.orderedActions.some((action) => (
+        resolvedActionIds.has(action.actionId)
+        && ambiguity.originalSpan.start <= action.originalSpan.end
+        && ambiguity.originalSpan.end >= action.originalSpan.start
+      ));
+      return resolved ? { ...ambiguity, requiresClarification: false } : ambiguity;
+    }),
+  };
+}
+
 function normalizeExternalServiceCommunications(brief: TurnBrief): TurnBrief {
   const externalActionIds = new Set<string>();
-  const communications = brief.communications.map((communication) => {
-    const action = brief.orderedActions.find((candidate) => (
+  const serviceIdByActionId = new Map<string, string>();
+  const generatedCommunications: TurnBrief['communications'] = [];
+  let orderedActions = brief.orderedActions.map((action) => {
+    if (action.operation !== 'act' || !action.targetIds.includes('phone')) return action;
+    if (brief.communications.length > 0) return action;
+    const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
+    const serviceId = externalServiceIdForText(text);
+    if (!serviceId) return action;
+    externalActionIds.add(action.actionId);
+    serviceIdByActionId.set(action.actionId, serviceId);
+    generatedCommunications.push({
+      id: `communication-service-${action.actionId}`,
+      actionId: action.actionId,
+      senderId: 'player',
+      recipientIds: [serviceId],
+      channel: 'phone_message',
+      contentSummary: action.method ?? action.originalSpan.text,
+      attachmentHandleIds: [],
+      intendedAudience: [serviceId],
+    });
+    return { ...action, operation: 'communicate', targetIds: [serviceId] };
+  });
+
+  const communications = [...brief.communications, ...generatedCommunications].map((communication) => {
+    const action = orderedActions.find((candidate) => (
       candidate.actionId === communication.actionId
     ));
     const text = [
@@ -195,32 +262,36 @@ function normalizeExternalServiceCommunications(brief: TurnBrief): TurnBrief {
       action?.method,
       action?.desiredOutcome,
     ].filter(Boolean).join(' ');
-    if (!/豆包|AI助手|手机助手|智能助手/i.test(text)) return communication;
+    const serviceId = externalServiceIdForText(text);
+    if (!serviceId) return communication;
     if (
       communication.recipientIds.length === 1
-      && communication.recipientIds[0] === EXTERNAL_ASSISTANT_ID
+      && communication.recipientIds[0] === serviceId
       && !communication.situatedAudience
     ) return communication;
 
     externalActionIds.add(communication.actionId);
+    serviceIdByActionId.set(communication.actionId, serviceId);
     return {
       ...communication,
-      recipientIds: [EXTERNAL_ASSISTANT_ID],
-      intendedAudience: [EXTERNAL_ASSISTANT_ID],
+      recipientIds: [serviceId],
+      intendedAudience: [serviceId],
       channel: communication.channel === 'local_voice' ? 'phone_message' as const : communication.channel,
       situatedAudience: undefined,
     };
   });
   if (externalActionIds.size === 0) return brief;
-  return {
-    ...brief,
-    orderedActions: brief.orderedActions.map((action) => (
-      externalActionIds.has(action.actionId) && action.operation === 'communicate'
-        ? { ...action, targetIds: [EXTERNAL_ASSISTANT_ID] }
-        : action
-    )),
-    communications,
-  };
+  orderedActions = orderedActions.map((action) => (
+    externalActionIds.has(action.actionId) && action.operation === 'communicate'
+      ? {
+          ...action,
+          targetIds: [
+            serviceIdByActionId.get(action.actionId) ?? action.targetIds[0],
+          ],
+        }
+      : action
+  ));
+  return { ...brief, orderedActions, communications };
 }
 
 function normalizePoliceOperations(brief: TurnBrief): TurnBrief {
@@ -333,7 +404,10 @@ export function prepareLowRiskTurn(input: {
     input.state,
     coalesceDependentLowRiskActions(normalizePoliceOperations(
       normalizeExternalServiceCommunications(
-        resolveUnambiguousPackageReferences(input.state, input.brief),
+        resolveUnambiguousDoorHandoff(
+          input.state,
+          resolveUnambiguousPackageReferences(input.state, input.brief),
+        ),
       ),
     )),
   );
@@ -795,9 +869,10 @@ function keyChoiceForAction(
   state: GameState,
   action: TurnBrief['orderedActions'][number],
 ): 'leave' | 'surrender' | undefined {
-  if (state.route && state.route !== 'undecided') return undefined;
+  if (state.route === 'leave') return undefined;
   const choice = simplifiedRouteChoiceForAction(action);
   if (choice === 'surrender') return choice;
+  if (state.route && state.route !== 'undecided') return undefined;
   if (state.minute < 23 * 60 + 35) return undefined;
   return choice;
 }
@@ -811,7 +886,7 @@ function isLocalVoiceCommunication(
     ...(communication?.recipientIds ?? []),
   ]);
   const hasRemoteRecipient = [...recipientIds].some((id) => (
-    ['lin_yue', 'linyue', 'police', 'police_dispatch', 'real_police', 'fake_police', 'external_assistant'].includes(id)
+    ['lin_yue', 'linyue', 'police', 'police_dispatch', 'real_police', 'fake_police', 'external_assistant', 'social_feed', 'web_search'].includes(id)
   ));
   // A channel label cannot make a remote person physically present at the door.
   if (hasRemoteRecipient) return false;
@@ -1626,6 +1701,8 @@ function actionTargetLabel(targetId: string): string {
     lin_yue: '林越',
     police_dispatch: '警方接线员',
     external_assistant: '手机助手',
+    social_feed: '小红书',
+    web_search: '浏览器',
     chen_huaimin: '陈怀民',
   };
   return labels[targetId] ?? '当前目标';
