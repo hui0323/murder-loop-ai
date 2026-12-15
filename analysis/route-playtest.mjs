@@ -59,10 +59,11 @@ assert.equal(leave.coreState.storyFlags.evidenceExternalized, true);
 const leaveEnding = await post({ session: sessionId('route-leave-deadline'), input: '继续等待', state: { ...leave.coreState, minute: 23 * 60 + 46 }, version: 0 });
 assert.equal(leaveEnding.ending, 'escaped_with_evidence');
 
-const surrender = await post({ session: sessionId('route-surrender'), input: '把包裹交给陈怀民', state: routeState(state, 'surrender'), version: 0 });
+const surrenderFixture = routeState(state, 'surrender');
+surrenderFixture.room.package.state.opened = false;
+const surrender = await post({ session: sessionId('route-surrender'), input: '把包裹交给陈怀民', state: surrenderFixture, version: 0 });
 assert.equal(surrender.coreState.route, 'surrender');
-const surrenderEnding = await post({ session: sessionId('route-surrender-deadline'), input: '继续等待', state: { ...surrender.coreState, minute: 23 * 60 + 46 }, version: 0 });
-assert.equal(surrenderEnding.ending, 'escaped_no_evidence');
+assert.equal(surrender.ending, 'escaped_no_evidence');
 
 const fortify = await post({ session: sessionId('route-fortify'), input: '锁好门锁和门链，用椅子抵住入户门', state: routeState(state, 'fortify'), version: 0 });
 assert.equal(fortify.coreState.route, 'fortify');

@@ -83,6 +83,7 @@ export type EndingId =
 
 export type EndingReason =
   | 'deadline_murder'
+  | 'opened_package_handoff'
   | 'forced_entry'
   | 'window_route'
   | 'ambient_pressure'

@@ -28,6 +28,7 @@ import type { DomainEvent } from '../domain/domainEvents';
 import { assertionIds, canonicalFactIdForAssertion } from '../facts/eventAssertions';
 import {
   applySimplifiedStorylets,
+  simplifiedRouteChoiceForAction,
   simplifiedRouteChoiceFromText,
   type SimplifiedStoryletEvent,
 } from '../storyNodes/simplifiedStorylets';
@@ -795,9 +796,10 @@ function keyChoiceForAction(
   action: TurnBrief['orderedActions'][number],
 ): 'leave' | 'surrender' | undefined {
   if (state.route && state.route !== 'undecided') return undefined;
+  const choice = simplifiedRouteChoiceForAction(action);
+  if (choice === 'surrender') return choice;
   if (state.minute < 23 * 60 + 35) return undefined;
-  const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
-  return simplifiedRouteChoiceFromText(text);
+  return choice;
 }
 
 function isLocalVoiceCommunication(
@@ -915,7 +917,7 @@ function applyLowRiskAction(input: {
     eventType = `route_${keyChoice}_selected`;
     summary = keyChoice === 'leave'
       ? '你带上包裹或照片，离开503，前往一楼公共区域。'
-      : '你把包裹交给陈怀民，放弃当前证据。';
+      : '你把包裹交给陈怀民。';
     facts = [`route:${keyChoice}`];
   } else if (operation === 'act') {
     const resourceFailure = genericResourceFailure(state, action);
@@ -1334,11 +1336,16 @@ function inspectionOutcome(
 }
 
 function inspectsPackageInterior(action: TurnBrief['orderedActions'][number]): boolean {
-  return PACKAGE_INTERIOR_SCOPE.test([
-    action.scope,
-    action.method,
-    action.originalSpan.text,
-  ].filter(Boolean).join(' '));
+  const text = [action.scope, action.method, action.originalSpan.text]
+    .filter(Boolean)
+    .join(' ');
+  if (/^(?:打开|拆开|翻开)$/.test(text.trim()) && action.targetIds.includes('package')) return true;
+  return text
+    .split(/[，。；]|然后|随后|接着/)
+    .some((clause) => (
+      PACKAGE_INTERIOR_SCOPE.test(clause)
+      && /包裹|纸箱|箱子|旧书|药板|账页|内部|里面|内容/i.test(clause)
+    ));
 }
 
 function aiOutcomeForAction(

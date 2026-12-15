@@ -60,7 +60,7 @@ function prepared(state: GameState, turnBrief: TurnBrief) {
     brief: turnBrief,
     allowHighRiskContinuation: true,
   });
-  assert.equal(result.status, 'prepared');
+  assert.equal(result.status, 'prepared', result.status === 'not_eligible' ? result.reason : undefined);
   if (result.status !== 'prepared') throw new Error('expected prepared turn');
   return result;
 }
@@ -307,6 +307,7 @@ function testClosedRouteChoicesAndEvidenceSemantics() {
   assert.equal(surrenderAlias.playerResult.state.route, 'surrender');
 
   const surrenderState = structuredClone(state);
+  surrenderState.room.package.state.opened = false;
   surrenderState.route = 'surrender';
   surrenderState.storyFlags = { packageSurrendered: true };
   surrenderState.minute = DEADLINE_MINUTE;
@@ -318,6 +319,33 @@ function testClosedRouteChoicesAndEvidenceSemantics() {
   assert.ok(!surrenderEvents.some((event) => event.id === 'handoff.record_failure'));
   assert.equal(surrenderState.ending, 'escaped_no_evidence');
   console.log('simplifiedStorylets: closed route choices and evidence semantics passed');
+}
+
+function testEarlyHandoffOutcomes() {
+  const openedState = createInitialGameState();
+  openedState.minute = 23 * 60 + 12;
+  openedState.room.package.state.opened = true;
+  const openedBrief = brief('act', ['package', 'chen_huaimin']);
+  openedBrief.orderedActions[0].originalSpan = {
+    start: 0,
+    end: 14,
+    text: '我打开门，把那个箱子交给他',
+  };
+  const opened = prepared(openedState, openedBrief);
+  assert.equal(opened.playerResult.state.route, 'surrender');
+  assert.equal(opened.playerResult.state.ending, 'death');
+  assert.equal(opened.playerResult.state.endingReason, 'opened_package_handoff');
+  assert.match(opened.ambient?.text ?? '', /封条|勒住/);
+  assert.equal(opened.highRiskDecisions?.[0]?.decision, 'pass');
+
+  const sealedState = createInitialGameState();
+  sealedState.minute = 23 * 60 + 12;
+  sealedState.room.package.state.opened = false;
+  const sealed = prepared(sealedState, openedBrief);
+  assert.equal(sealed.playerResult.state.route, 'surrender');
+  assert.equal(sealed.playerResult.state.ending, 'escaped_no_evidence');
+  assert.notEqual(sealed.playerResult.state.ending, 'death');
+  console.log('simplifiedStorylets: early handoff outcomes passed');
 }
 
 function testDeferredStoryletsApplyOnceByDomain() {
@@ -810,6 +838,7 @@ testEscapeAndEvidenceEndings();
 await testCompleteTruthRequiresCurrentRecording();
 testPersistentRecordingKnowledgeDoesNotReplaceNewEvidence();
 testClosedRouteChoicesAndEvidenceSemantics();
+testEarlyHandoffOutcomes();
 testDeferredStoryletsApplyOnceByDomain();
 testGenericPackageOpeningUsesCanonicalInspection();
 testOpeningAndInspectionAreOnePlayerAction();

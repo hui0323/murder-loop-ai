@@ -45,10 +45,18 @@ export function simplifiedRouteChoiceFromText(text: string): 'leave' | 'surrende
   if (/一楼|公共区域|离开\s*503|离开房间|逃到楼下|下楼|大厅|大堂|人多的地方/.test(text)) {
     return 'leave';
   }
-  if (/包裹|纸箱/.test(text) && /交给|递给|还给|交出/.test(text) && /陈怀民|房东/.test(text)) {
+  if (/包裹|纸箱|箱子/.test(text) && /交给|递给|还给|交出/.test(text) && /陈怀民|房东/.test(text)) {
     return 'surrender';
   }
   return undefined;
+}
+
+export function simplifiedRouteChoiceForAction(
+  action: TurnBrief['orderedActions'][number],
+): 'leave' | 'surrender' | undefined {
+  const recipient = action.targetIds.includes('chen_huaimin') ? '陈怀民' : '';
+  const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''} ${recipient}`;
+  return simplifiedRouteChoiceFromText(text);
 }
 
 const CLUE = {
@@ -81,14 +89,13 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     ? state.route
     : isDoorSecured() ? 'fortify' : 'undecided';
   const isCompletedAct = (action: TurnBrief['orderedActions'][number]) => {
-    if (action.operation === 'communicate' && state.minute >= 23 * 60 + 35 && currentRoute() === 'undecided') {
-      const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
-      if (/包裹|纸箱/.test(text) && /交给|递给|还给|交出/.test(text) && /陈怀民|房东/.test(text)) return true;
+    if (action.operation === 'communicate' && currentRoute() === 'undecided') {
+      if (simplifiedRouteChoiceForAction(action) === 'surrender') return true;
     }
     if (action.operation !== 'act') return false;
-    if (state.minute >= 23 * 60 + 35 && currentRoute() === 'undecided') {
-      const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
-      if (simplifiedRouteChoiceFromText(text)) return true;
+    if (currentRoute() === 'undecided') {
+      const choice = simplifiedRouteChoiceForAction(action);
+      if (choice === 'surrender' || (choice === 'leave' && state.minute >= 23 * 60 + 35)) return true;
     }
     return aiOutcomes.some((event) => (
       event.status === 'completed'
@@ -194,11 +201,10 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
   // Generic completed acts can produce only two explicitly modeled outcomes.
   for (const action of brief.orderedActions) {
     if (!isCompletedAct(action)) continue;
-    const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
-    const routeChoice = state.minute >= 23 * 60 + 35 && currentRoute() === 'undecided'
-      ? simplifiedRouteChoiceFromText(text)
+    const routeChoice = currentRoute() === 'undecided'
+      ? simplifiedRouteChoiceForAction(action)
       : undefined;
-    if (routeChoice === 'leave') {
+    if (routeChoice === 'leave' && state.minute >= 23 * 60 + 35) {
       flags.playerReachedSafety = true;
       state.route = 'leave';
       if (state.room.package.state.opened || state.room.package.state.photographed || flags.evidenceExternalized) {
@@ -208,6 +214,53 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     if (routeChoice === 'surrender') {
       flags.packageSurrendered = true;
       state.route = 'surrender';
+    }
+  }
+
+  if (flags.packageSurrendered && !state.ending) {
+    if (state.room.package.state.opened) {
+      const ending = markEnding(
+        state,
+        'death',
+        'opened_package_handoff',
+        '拆封的代价',
+        '陈怀民接过包裹，看见被撕开的封条和裸露的药板。他立刻意识到你已经知道里面是什么，随即勒住了你。拆开包裹并把它交回去，直接导致了这次死亡。雨声再次响起时，你重新看见了23:00。',
+      );
+      push('ending.opened_handoff_death', {
+        eventType: 'ending_reached',
+        kind: 'ending',
+        actorId: 'system',
+        operation: 'resolve_ending',
+        targetIds: ['death'],
+        subject: 'death',
+        summary: ending.text,
+        facts: ['ending:death', 'ending_reason:opened_package_handoff'],
+        ruleKind: 'ending',
+        riskClass: 'irreversible',
+      });
+    } else {
+      const hasExternalEvidence = Boolean(flags.evidenceExternalized);
+      const ending = markEnding(
+        state,
+        hasExternalEvidence ? 'escaped_with_evidence' : 'escaped_no_evidence',
+        hasExternalEvidence ? 'deadline_survived_with_evidence' : 'escaped_without_evidence',
+        hasExternalEvidence ? '交出包裹，保留既有证据' : '交出包裹，提前离开',
+        hasExternalEvidence
+          ? '陈怀民收下了未拆封的包裹，没有继续纠缠。你提前离开了这场交易，此前已经外传的证据仍然保留。'
+          : '陈怀民收下了未拆封的包裹，没有继续纠缠。你安全离开了，但包裹里的证据也随之失去。',
+      );
+      push(hasExternalEvidence ? 'ending.evidence' : 'ending.escape', {
+        eventType: 'ending_reached',
+        kind: 'ending',
+        actorId: 'system',
+        operation: 'resolve_ending',
+        targetIds: [state.ending ?? 'escaped_no_evidence'],
+        subject: state.ending ?? 'escaped_no_evidence',
+        summary: ending.text,
+        facts: [`ending:${state.ending}`, `ending_reason:${state.endingReason}`],
+        ruleKind: 'ending',
+        riskClass: 'irreversible',
+      });
     }
   }
 
