@@ -149,6 +149,18 @@ export interface StoryLogEntry {
   isAiNarration?: boolean;
 }
 
+export interface DialogueExchange {
+  id: string;
+  turnId: string;
+  run: number;
+  minute: number;
+  speakerId: string;
+  speakerLabel: string;
+  recipientIds: string[];
+  channel: NarrationChannel;
+  text: string;
+}
+
 export type MemoryScope = 'short_term' | 'current_run' | 'cross_run' | 'character';
 export type MemoryKind = 'observation' | 'action' | 'clue' | 'death' | 'checkpoint' | 'lesson';
 export type CharacterMemoryOwner = 'player' | 'linYue' | 'killer';
@@ -281,6 +293,8 @@ export interface GameState {
   killerKnowledge: KillerKnowledge;
   memory: LoopMemory;
   log: StoryLogEntry[];
+  /** Player-visible dialogue with stable speaker and recipient identities. */
+  dialogue?: DialogueExchange[];
   ending: EndingId | null;
   endingReason: EndingReason | null;
   score: ScoreResult | null;

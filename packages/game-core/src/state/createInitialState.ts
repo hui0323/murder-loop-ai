@@ -64,6 +64,7 @@ export function createInitialGameState(): GameState {
         channel: 'memory',
       },
     ],
+    dialogue: [],
     ending: null,
     endingReason: null,
     score: null,

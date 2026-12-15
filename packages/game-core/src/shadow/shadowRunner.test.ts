@@ -182,13 +182,8 @@ function registrations(
         'Semantic Compiler must receive a read-only projection of the player assets.',
       );
       assert(context?.signal);
-      assert.ok(request.playerContext.recentReferenceCandidates.some((candidate) => (
-        candidate.entityIds.includes('package')
-      )));
-      assert.ok(request.playerContext.recentReferenceCandidates.some((candidate) => (
-        candidate.entityIds.includes('chen_huaimin')
-      )));
-      assert.match(request.playerContext.phaseSummary, /陈怀民已确认在503门外/);
+      assert.deepEqual(request.playerContext.recentReferenceCandidates, []);
+      assert.doesNotMatch(request.playerContext.phaseSummary, /陈怀民已确认在503门外/);
       return { status: 'compiled' as const, brief: brief(turnEnvelope) };
     },
   };

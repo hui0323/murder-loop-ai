@@ -28,8 +28,10 @@ import type { DomainEvent } from '../domain/domainEvents';
 import { assertionIds, canonicalFactIdForAssertion } from '../facts/eventAssertions';
 import {
   applySimplifiedStorylets,
+  evaluateSimplifiedRouteChoice,
   simplifiedRouteChoiceForAction,
   simplifiedRouteChoiceFromText,
+  type SimplifiedRouteAvailability,
   type SimplifiedStoryletEvent,
 } from '../storyNodes/simplifiedStorylets';
 import { reconcileGamePhase } from '../machines/gamePhaseMachine';
@@ -159,74 +161,6 @@ function lowRiskOperationForAction(action: TurnBrief['orderedActions'][number]) 
   return operation;
 }
 
-function resolveUnambiguousPackageReferences(state: GameState, brief: TurnBrief): TurnBrief {
-  const resolvedActionIds = new Set<string>();
-  const orderedActions = brief.orderedActions.map((action) => {
-    if (!['inspect', 'observe'].includes(action.operation)) return action;
-    const packageChild = packageChildTarget(action);
-    if (!packageChild || !state.room[packageChild]?.visible) return action;
-    if (action.targetIds.length === 1 && action.targetIds[0] === packageChild) {
-      resolvedActionIds.add(action.actionId);
-      return action;
-    }
-    if (!action.targetIds.every((targetId) => ['package', 'room'].includes(targetId))) return action;
-    resolvedActionIds.add(action.actionId);
-    return { ...action, targetIds: [packageChild] };
-  });
-  if (resolvedActionIds.size === 0) return brief;
-  return {
-    ...brief,
-    orderedActions,
-    ambiguities: brief.ambiguities.map((ambiguity) => {
-      if (!ambiguity.requiresClarification) return ambiguity;
-      const resolved = brief.orderedActions.some((action) => (
-        resolvedActionIds.has(action.actionId)
-        && ambiguity.originalSpan.start <= action.originalSpan.end
-        && ambiguity.originalSpan.end >= action.originalSpan.start
-      ));
-      return resolved ? { ...ambiguity, requiresClarification: false } : ambiguity;
-    }),
-  };
-}
-
-function resolveUnambiguousDoorHandoff(state: GameState, brief: TurnBrief): TurnBrief {
-  if (state.policePhase === 'arrived') return brief;
-  const chenKnownAtDoor = Object.keys(state.storyFlags ?? {}).some((key) => (
-    key.startsWith('storylet.chen.')
-  ));
-  if (!chenKnownAtDoor) return brief;
-  const doorOpened = state.room.front_door.state.opened === true
-    || brief.orderedActions.some((action) => (
-      action.targetIds.includes('front_door')
-      && /打开|开门/.test(`${action.originalSpan.text} ${action.method ?? ''}`)
-    ));
-  if (!doorOpened) return brief;
-
-  const resolvedActionIds = new Set<string>();
-  const orderedActions = brief.orderedActions.map((action) => {
-    if (action.operation !== 'act' || !action.targetIds.includes('package')) return action;
-    if (action.targetIds.includes('chen_huaimin')) return action;
-    const text = `${action.originalSpan.text} ${action.method ?? ''} ${action.desiredOutcome ?? ''}`;
-    if (!/包裹|纸箱|箱子/.test(text) || !/交给|递给|还给|交出|给/.test(text)) return action;
-    resolvedActionIds.add(action.actionId);
-    return { ...action, targetIds: [...new Set([...action.targetIds, 'chen_huaimin'])] };
-  });
-  if (resolvedActionIds.size === 0) return brief;
-  return {
-    ...brief,
-    orderedActions,
-    ambiguities: brief.ambiguities.map((ambiguity) => {
-      if (!ambiguity.requiresClarification) return ambiguity;
-      const resolved = brief.orderedActions.some((action) => (
-        resolvedActionIds.has(action.actionId)
-        && ambiguity.originalSpan.start <= action.originalSpan.end
-        && ambiguity.originalSpan.end >= action.originalSpan.start
-      ));
-      return resolved ? { ...ambiguity, requiresClarification: false } : ambiguity;
-    }),
-  };
-}
-
 function normalizeExternalServiceCommunications(brief: TurnBrief): TurnBrief {
   const externalActionIds = new Set<string>();
   const serviceIdByActionId = new Map<string, string>();
@@ -326,6 +260,7 @@ function coalesceDependentLowRiskActions(brief: TurnBrief): TurnBrief {
       && lowRiskOperationForAction(previous) === 'inspect'
       && action.operation === 'inspect'
       && action.targetIds.includes('package')
+      && !packageChildTarget(action)
       && action.dependsOnActionIds.includes(previous.actionId);
     const isDependentRecordingSetup = previous
       && previous.operation === 'act'
@@ -388,6 +323,7 @@ function estimateLowRiskTurnMinutes(state: GameState, brief: TurnBrief): number 
     if (operation === 'secure_entry') return total + (action.targetIds.includes('chair') ? 5 : 3);
     if (operation === 'inspect') return total + (inspectsPackageInterior(action) ? 2 : 1);
     if (operation === 'use_item') return total + 2;
+    if (operation === 'act' && routeBlockForAction(state, action)) return total + 1;
     if (operation === 'act') return total + 2;
     return total + 1;
   }, 0);
@@ -403,12 +339,7 @@ export function prepareLowRiskTurn(input: {
   const brief = bindTurnAssets(
     input.state,
     coalesceDependentLowRiskActions(normalizePoliceOperations(
-      normalizeExternalServiceCommunications(
-        resolveUnambiguousDoorHandoff(
-          input.state,
-          resolveUnambiguousPackageReferences(input.state, input.brief),
-        ),
-      ),
+      normalizeExternalServiceCommunications(input.brief),
     )),
   );
   const aiPlayerOutcomes = completeTerminallyInterruptedOutcomes(
@@ -481,12 +412,17 @@ export function prepareLowRiskTurn(input: {
     { run: state.run, minute: state.minute },
   );
   const text = actionEvents.map((event) => event.summary).join(' ');
+  const resultTitle = actionEvents.length > 0
+    && actionEvents.every((event) => event.proposedEvent.status === 'blocked')
+    ? '行动未能完成'
+    : '行动已确认';
+  recordPlayerDialogue(state, brief, minuteBefore);
   const executionAuthorityId = deterministicTurnBriefAuthorityId(brief.turnId);
   state.log.push({
     id: `log-low-risk-${brief.turnId}`,
     run: state.run,
     minute: state.minute,
-    title: '行动已确认',
+    title: resultTitle,
     text,
     tone: 'neutral',
     channel: 'action',
@@ -498,7 +434,7 @@ export function prepareLowRiskTurn(input: {
     executionAuthorityId,
     plan,
     playerResult: {
-      title: '行动已确认',
+      title: resultTitle,
       text,
       tone: 'neutral',
       addedClues: [],
@@ -553,6 +489,7 @@ export function applyStoryletsToPreparedTurn(input: {
     aiPlayerOutcomes,
     allowedStoryletIds: input.allowedStoryletIds,
   });
+  recordStoryletDialogue(state, storyletInputs, brief.turnId);
   const storyletEvents = storyletInputs.map((storylet) => makeAppliedEvent({
     eventId: `event.storylet.${brief.turnId}.${storylet.id}`,
     eventType: storylet.eventType,
@@ -633,6 +570,57 @@ export function applyStoryletsToPreparedTurn(input: {
       authoredByStorylet: true,
       segments: [...(prepared.ambient?.segments ?? []), ...storyletSegments],
     };
+  }
+}
+
+const DIALOGUE_SPEAKER_LABELS: Record<string, string> = {
+  player: '玩家',
+  chen_huaimin: '陈怀民',
+  lin_yue: '林越',
+  linyue: '林越',
+  police_dispatch: '接线员',
+  real_police: '警察',
+  fake_police: '自称警察的人',
+};
+
+function recordPlayerDialogue(state: GameState, brief: TurnBrief, minute: number): void {
+  if (brief.communications.length === 0) return;
+  state.dialogue ??= [];
+  for (const communication of brief.communications) {
+    state.dialogue.push({
+      id: `dialogue.${brief.turnId}.${communication.actionId}.player`,
+      turnId: brief.turnId,
+      run: state.run,
+      minute,
+      speakerId: 'player',
+      speakerLabel: DIALOGUE_SPEAKER_LABELS.player,
+      recipientIds: [...communication.recipientIds],
+      channel: communication.channel === 'local_voice' ? 'room' : 'phone',
+      text: communication.contentSummary,
+    });
+  }
+}
+
+function recordStoryletDialogue(
+  state: GameState,
+  storylets: SimplifiedStoryletEvent[],
+  turnId: string,
+): void {
+  const replies = storylets.filter((storylet) => storylet.npcReply);
+  if (replies.length === 0) return;
+  state.dialogue ??= [];
+  for (const storylet of replies) {
+    state.dialogue.push({
+      id: `dialogue.${turnId}.${storylet.id}`,
+      turnId,
+      run: state.run,
+      minute: state.minute,
+      speakerId: storylet.actorId,
+      speakerLabel: DIALOGUE_SPEAKER_LABELS[storylet.actorId] ?? storylet.actorId,
+      recipientIds: ['player'],
+      channel: storylet.channel ?? 'room',
+      text: storylet.summary,
+    });
   }
 }
 
@@ -747,6 +735,7 @@ function validateTurnEligibility(
   if (brief.orderedActions.length === 0) return 'empty_turn';
   if (hasContradictoryDoorInstructions(brief)) return 'clarification_required';
 
+  const visibilityState = structuredClone(state) as GameState;
   for (const action of brief.orderedActions) {
     if (action.actorId !== 'player') return 'unsupported_actor';
     const operation = lowRiskOperationForAction(action);
@@ -760,11 +749,11 @@ function validateTurnEligibility(
     if (operation === 'inspect') {
       const targetIds = effectiveInspectTargetIds(action);
       if (targetIds.length === 0) return 'unsupported_target';
-      const invalid = targetIds.some((targetId) => targetId !== 'room' && !state.room[targetId]?.visible);
+      const invalid = targetIds.some((targetId) => targetId !== 'room' && !visibilityState.room[targetId]?.visible);
       if (invalid) return 'unsupported_target';
     }
     if (operation === 'preserve_evidence') {
-      if (action.targetIds.length === 0 || action.targetIds.some((targetId) => !state.room[targetId]?.visible)) {
+      if (action.targetIds.length === 0 || action.targetIds.some((targetId) => !visibilityState.room[targetId]?.visible)) {
         return 'unsupported_target';
       }
     }
@@ -778,7 +767,7 @@ function validateTurnEligibility(
           action.targetIds.length !== anchors.length
           || anchors.some((anchorId) => (
             !action.targetIds.includes(anchorId)
-            || (anchorId !== 'room' && anchorId !== 'player' && !state.room[anchorId]?.visible)
+            || (anchorId !== 'room' && anchorId !== 'player' && !visibilityState.room[anchorId]?.visible)
           ))
         ) return 'unsupported_target';
       } else if (communication) {
@@ -804,13 +793,13 @@ function validateTurnEligibility(
       if (!action.targetIds.includes('front_door')) return 'unsupported_target';
       if (action.targetIds.some((targetId) => (
         targetId !== 'front_door'
-        && (!['chair', 'luggage', 'suitcase'].includes(targetId) || !state.room[targetId]?.visible)
+        && (!['chair', 'luggage', 'suitcase'].includes(targetId) || !visibilityState.room[targetId]?.visible)
       ))) {
         return 'unsupported_target';
       }
     }
     if (operation === 'pick_up') {
-      if (action.targetIds.length !== 1 || !ORDINARY_ITEM_IDS.has(action.targetIds[0]) || !state.room[action.targetIds[0]]) {
+      if (action.targetIds.length !== 1 || !ORDINARY_ITEM_IDS.has(action.targetIds[0]) || !visibilityState.room[action.targetIds[0]]) {
         return 'unsupported_target';
       }
     }
@@ -819,24 +808,33 @@ function validateTurnEligibility(
     }
     if (operation === 'act') {
       const keyChoice = keyChoiceForAction(state, action);
-      if (!keyChoice && hasUnsupportedGenericStateTransition(action)) {
+      const routeBlock = routeBlockForAction(state, action);
+      if (!keyChoice && !routeBlock && hasUnsupportedGenericStateTransition(action)) {
         return 'unsupported_state_transition';
       }
       if (
         !keyChoice
+        && !routeBlock
         && (
           action.targetIds.length === 0
           || action.targetIds.some((targetId) => (
             !['room', 'player', 'self'].includes(targetId)
-            && !state.room[targetId]?.visible
+            && !visibilityState.room[targetId]?.visible
           ))
         )
       ) {
         return 'unsupported_target';
       }
-      if (!keyChoice && !aiOutcomeForAction(aiPlayerOutcomes, action)) {
+      if (!keyChoice && !routeBlock && !aiOutcomeForAction(aiPlayerOutcomes, action)) {
         return 'ai_outcome_required';
       }
+    }
+    if (operation === 'inspect'
+      && action.targetIds.includes('package')
+      && inspectsPackageInterior(action)
+      && visibilityState.room.package.state.opened !== true) {
+      visibilityState.room.package.state.opened = true;
+      for (const childId of PACKAGE_CHILD_IDS) visibilityState.room[childId].visible = true;
     }
     if (
       operation === 'wait'
@@ -865,16 +863,25 @@ function crossesLegacyHighRiskBoundary(state: GameState, brief: TurnBrief): bool
   return false;
 }
 
+function routeBlockForAction(
+  state: GameState,
+  action: TurnBrief['orderedActions'][number],
+): SimplifiedRouteAvailability | undefined {
+  const choice = simplifiedRouteChoiceForAction(action);
+  if (!choice) return undefined;
+  const availability = evaluateSimplifiedRouteChoice(state, choice);
+  return availability.status === 'blocked' ? availability : undefined;
+}
+
 function keyChoiceForAction(
   state: GameState,
   action: TurnBrief['orderedActions'][number],
 ): 'leave' | 'surrender' | undefined {
-  if (state.route === 'leave') return undefined;
   const choice = simplifiedRouteChoiceForAction(action);
-  if (choice === 'surrender') return choice;
-  if (state.route && state.route !== 'undecided') return undefined;
-  if (state.minute < 23 * 60 + 35) return undefined;
-  return choice;
+  if (!choice) return undefined;
+  return evaluateSimplifiedRouteChoice(state, choice).status === 'available'
+    ? choice
+    : undefined;
 }
 
 function isLocalVoiceCommunication(
@@ -987,7 +994,13 @@ function applyLowRiskAction(input: {
   let evidenceRefs: string[] = [];
 
   const keyChoice = keyChoiceForAction(state, action);
-  if (keyChoice) {
+  const routeBlock = routeBlockForAction(state, action);
+  if (routeBlock) {
+    status = 'blocked';
+    eventType = `route_${routeBlock.choice}_blocked`;
+    summary = routeBlock.visibleReason ?? '当前路线尚不可执行，你没有离开503。';
+    facts = [`route:${routeBlock.choice}:blocked`, `route_block:${routeBlock.reasonCode}`];
+  } else if (keyChoice) {
     status = 'completed';
     eventType = `route_${keyChoice}_selected`;
     summary = keyChoice === 'leave'

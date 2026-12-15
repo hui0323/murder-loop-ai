@@ -1,3 +1,4 @@
+import type { GameState } from '@murder-loop-ai/shared';
 import {
   TurnBriefSchema,
   type SemanticCompilerRequest,
@@ -9,7 +10,18 @@ import {
 export interface SemanticCompiler {
   compile(
     request: SemanticCompilerRequest,
-    context?: { signal: AbortSignal },
+    context?: {
+      signal: AbortSignal;
+      state?: GameState;
+      onToolTraces?: (traces: Array<{
+        toolName: string;
+        ok: boolean;
+        errorCode?: string;
+        cached: boolean;
+        durationMs: number;
+        stateVersion: number;
+      }>) => void;
+    },
   ): Promise<SemanticCompilerResult>;
 }
 

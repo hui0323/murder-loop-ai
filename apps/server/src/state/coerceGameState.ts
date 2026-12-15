@@ -61,6 +61,7 @@ export function coerceGameState(rawState: unknown): GameState {
     },
     memory: normalizeLoopMemory(raw.memory ?? fallback.memory),
     log: Array.isArray(raw.log) ? raw.log : fallback.log,
+    dialogue: Array.isArray(raw.dialogue) ? raw.dialogue : fallback.dialogue,
     clues: coerceClues(raw.clues, { ...fallback, run: raw.run ?? fallback.run, minute: raw.minute ?? fallback.minute }),
     observations: Array.isArray(raw.observations) ? raw.observations : fallback.observations,
     assets: coerceAssets(raw.assets, fallback.assets),

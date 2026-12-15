@@ -5,19 +5,17 @@ import { Sidebar } from './Sidebar';
 
 const html = renderToStaticMarkup(<Sidebar clues={[]} />);
 
-assert.match(
+assert.doesNotMatch(
   html,
   /故事背景/,
-  'the story background must be visible when the sidebar first renders',
+  'the story background must be collapsed when the sidebar first renders',
 );
-assert.match(
-  html,
-  /收起/,
-  'the memory toggle must indicate that the initially expanded section can be collapsed',
-);
+assert.match(html, /当前状态/);
+assert.match(html, /线索与物品/);
+assert.match(html, /前情与回忆/);
+assert.match(html, /运行与诊断/);
 assert.match(html, /结论推理/);
-assert.match(html, /真相推导/);
-assert.match(html, /还没有正向结论/);
+assert.doesNotMatch(html, /真相推导/);
 
 const inferenceHtml = renderToStaticMarkup(
   <Sidebar

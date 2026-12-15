@@ -93,7 +93,7 @@ export function InputArea({ onActionSubmit, onConfirmAction, onCancelAction, isP
                   ref={textareaRef}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  placeholder="写下你的抉择..."
+                  placeholder="我想..."
                   rows={1}
                   disabled={isParsing}
                   onKeyDown={(e) => {

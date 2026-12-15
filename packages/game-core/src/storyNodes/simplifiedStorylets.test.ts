@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import type { TurnBrief } from '@murder-loop-ai/ai-contracts';
 import { DEADLINE_MINUTE, type ActionPlan, type GameState } from '@murder-loop-ai/shared';
 import { createInitialGameState } from '../state/createInitialState';
-import { applySimplifiedStorylets, storyletDomain } from './simplifiedStorylets';
+import { applySimplifiedStorylets, evaluateSimplifiedRouteChoice, storyletDomain } from './simplifiedStorylets';
 import { isSimplifiedGuidanceRequest, isSimplifiedInformationRequest, recommendSimplifiedActions, resolveSimplifiedGuidanceTurn } from './simplifiedGuidance';
 import { applyStoryletsToPreparedTurn, commitPreparedLowRiskTurn, prepareLowRiskTurn } from '../takeover/lowRiskTakeover';
 import { projectConfirmedKnowledgeAndClues } from '../takeover/knowledgeClueTakeover';
@@ -374,7 +374,7 @@ function testEarlyHandoffOutcomes() {
   console.log('simplifiedStorylets: early handoff outcomes passed');
 }
 
-function testRealCompiledHandoffStructure() {
+function testUnresolvedLegacyHandoffIsNotForcedByHost() {
   const state = createInitialGameState();
   state.minute = 23 * 60 + 12;
   state.route = 'fortify';
@@ -402,15 +402,12 @@ function testRealCompiledHandoffStructure() {
     impact: 'state',
     requiresClarification: true,
   }];
-  const result = prepared(state, turnBrief);
-  assert.deepEqual(result.plan.actions.map((action) => action.intent), ['open_door', 'act']);
-  assert.equal(result.plan.actions[1].target, 'package');
-  assert.equal(result.playerResult.state.route, 'surrender');
-  assert.equal(result.playerResult.state.ending, 'death');
-  assert.equal(result.playerResult.state.endingReason, 'opened_package_handoff');
-  assert.equal(result.playerResult.state.room.front_door.state.opened, true);
-  assert.equal(result.playerResult.state.room.front_door.state.locked, false);
-  console.log('simplifiedStorylets: real compiled handoff structure passed');
+  const result = prepareLowRiskTurn({ state, brief: turnBrief, allowHighRiskContinuation: true });
+  assert.equal(result.status, 'not_eligible');
+  if (result.status === 'not_eligible') assert.equal(result.reason, 'clarification_required');
+  assert.equal(state.room.front_door.state.opened, false);
+  assert.equal(state.room.front_door.state.locked, true);
+  console.log('simplifiedStorylets: unresolved legacy handoff is not forced by Host passed');
 }
 
 function testDeferredStoryletsApplyOnceByDomain() {
@@ -492,6 +489,29 @@ function testOpeningAndInspectionAreOnePlayerAction() {
   assert.ok(!result.playerResult.domainEvents.some((event) => event.eventType === 'package_reinspected'));
   assert.doesNotMatch(result.playerResult.text, /再次检查/);
   console.log('simplifiedStorylets: opening and inspection coalescing passed');
+}
+
+function testOpeningThenInspectingSpecificChild() {
+  const state = createInitialGameState();
+  const turnBrief = brief('act', ['package']);
+  turnBrief.orderedActions[0].scope = 'interior.contents';
+  turnBrief.orderedActions[0].originalSpan = { start: 0, end: 4, text: '打开包裹' };
+  turnBrief.orderedActions.push({
+    ...turnBrief.orderedActions[0],
+    actionId: 'action-inspect-ledger',
+    operation: 'inspect',
+    scope: 'interior.contents',
+    method: '查看旧笔记本夹层里的账页',
+    dependsOnActionIds: ['action-act'],
+    originalSpan: { start: 5, end: 18, text: '查看旧笔记本夹层里的账页。' },
+  });
+  const result = prepared(state, turnBrief);
+  assert.equal(result.plan.actions.length, 2);
+  assert.equal(result.playerResult.state.room.package.state.opened, true);
+  assert.equal(result.playerResult.state.room.package_old_book.visible, true);
+  assert.equal(result.playerResult.state.room.package_old_book.inspected, true);
+  assert.match(result.playerResult.text, /旧笔记本|夹层/);
+  console.log('simplifiedStorylets: sequential package-child visibility passed');
 }
 
 function testRecordingSetupIsOnePlayerAction() {
@@ -656,6 +676,14 @@ function testPoliceDispatchChangesOutcome() {
   }));
   assert.equal(result.playerResult.state.policePhase, 'real_police_en_route');
   assert.equal(result.playerResult.state.policeEtaMinute, 23 * 60 + 26);
+  assert.match(result.ambient?.text ?? '', /不要独自下楼/);
+  assert.doesNotMatch(result.ambient?.text ?? '', /尽量前往一楼/);
+  assert.equal(evaluateSimplifiedRouteChoice(result.playerResult.state, 'leave').status, 'blocked');
+  assert.deepEqual(
+    result.playerResult.state.dialogue?.map((exchange) => exchange.speakerId),
+    ['player', 'police_dispatch'],
+  );
+  assert.deepEqual(result.playerResult.state.dialogue?.[0]?.recipientIds, ['police_dispatch']);
   result.playerResult.state.minute = result.playerResult.state.policeEtaMinute;
   const arrived = applySimplifiedStorylets({
     state: result.playerResult.state,
@@ -663,6 +691,7 @@ function testPoliceDispatchChangesOutcome() {
   });
   assert.ok(arrived.some((event) => event.id === 'police.arrived'));
   assert.equal(result.playerResult.state.policePhase, 'arrived');
+  assert.equal(evaluateSimplifiedRouteChoice(result.playerResult.state, 'leave').status, 'available');
   assert.equal(result.playerResult.state.ending, 'escaped_no_evidence');
 
   const pending = prepared(state, brief('communicate', ['police_dispatch'], {
@@ -742,7 +771,7 @@ function testRepeatedPackageInspectionUsesKnownState() {
   console.log('simplifiedStorylets: repeated inspection uses known state passed');
 }
 
-function testUniquePackageReferenceResolution() {
+function testLegacyPackageAmbiguityIsNotForcedByHost() {
   const state = createInitialGameState();
   state.run = 2;
   state.room.package.inspected = true;
@@ -757,11 +786,11 @@ function testUniquePackageReferenceResolution() {
     impact: 'state',
     requiresClarification: true,
   }];
-  const result = prepared(state, turnBrief);
-  assert.equal(result.playerResult.state.room.package_numeric_note.inspected, true);
-  assert.deepEqual(result.plan.actions[0].target, 'package_numeric_note');
-  assert.match(result.playerResult.text, /23:47|货必须到/);
-  console.log('simplifiedStorylets: unique package reference resolution passed');
+  const result = prepareLowRiskTurn({ state, brief: turnBrief, allowHighRiskContinuation: true });
+  assert.equal(result.status, 'not_eligible');
+  if (result.status === 'not_eligible') assert.equal(result.reason, 'clarification_required');
+  assert.equal(state.room.package_numeric_note.inspected, false);
+  console.log('simplifiedStorylets: host does not force legacy package ambiguity passed');
 }
 
 function testDoorstepCommunicationStaysOffPhone() {
@@ -840,8 +869,17 @@ function testUnsupportedTransitionsCannotReportFakeSuccess() {
   const earlyEscape = brief('act', ['player', 'package']);
   earlyEscape.orderedActions[0].originalSpan = { start: 0, end: 12, text: '我带着包裹下楼，去人多的大厅' };
   const early = prepareLowRiskTurn({ state, brief: earlyEscape });
-  assert.equal(early.status, 'not_eligible');
-  if (early.status === 'not_eligible') assert.equal(early.reason, 'unsupported_state_transition');
+  assert.equal(early.status, 'prepared');
+  if (early.status === 'prepared') {
+    assert.equal(early.playerResult.title, '行动未能完成');
+    assert.equal(early.playerResult.state.route, 'undecided');
+    assert.equal(early.playerResult.state.storyFlags?.playerReachedSafety, undefined);
+    assert.match(early.playerResult.text, /楼道里的风险尚未排除/);
+    assert.ok(early.playerResult.domainEvents.some((event) => (
+      event.eventType === 'route_leave_blocked'
+    )));
+    assert.ok(early.eventCandidates.some(({ event }) => event.status === 'blocked'));
+  }
   assert.equal(state.route, 'undecided');
 
   const contradictory = brief('secure_entry', ['front_door']);
@@ -941,10 +979,11 @@ await testCompleteTruthRequiresCurrentRecording();
 testPersistentRecordingKnowledgeDoesNotReplaceNewEvidence();
 testClosedRouteChoicesAndEvidenceSemantics();
 testEarlyHandoffOutcomes();
-testRealCompiledHandoffStructure();
+testUnresolvedLegacyHandoffIsNotForcedByHost();
 testDeferredStoryletsApplyOnceByDomain();
 testGenericPackageOpeningUsesCanonicalInspection();
 testOpeningAndInspectionAreOnePlayerAction();
+testOpeningThenInspectingSpecificChild();
 testRecordingSetupIsOnePlayerAction();
 testSemanticActionTimeCosts();
 testExternalAssistantSideAction();
@@ -952,7 +991,7 @@ testPublicInformationSideActions();
 testPoliceDispatchChangesOutcome();
 testLethalPathsRequireEntryAndCounterplay();
 testRepeatedPackageInspectionUsesKnownState();
-testUniquePackageReferenceResolution();
+testLegacyPackageAmbiguityIsNotForcedByHost();
 testDoorstepCommunicationStaysOffPhone();
 testFinalWarningReplyKeepsOneConsistentStrategy();
 testRemoteRecipientCannotUseDoorstepVoice();

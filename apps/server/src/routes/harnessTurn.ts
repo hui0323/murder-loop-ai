@@ -19,7 +19,7 @@ import {
   type ActionPlan, type ClueRecord, type GameState, type Narration,
   type RuleEvent, type RuleResult, type StoryLogEntry, type TurnResolution,
 } from '@murder-loop-ai/shared';
-import { completeRoleJson } from '../ai/openaiClient';
+import { completeRoleJson, completeRoleWithTools } from '../ai/openaiClient';
 import { createAiHarness, createAiHarnessAdapters, type AiHarnessAdapterRuntime } from '../ai/harnessAiAdapters';
 import { createAiShadowAdapters } from '../ai/shadowAiAdapters';
 import { env } from '../env';
@@ -58,6 +58,7 @@ import {
   type SemanticPrefetchClaim,
   type SemanticPrefetchService,
 } from '../prefetch/semanticPrefetchService';
+import { errorLogStore, type ErrorLogStore } from '../logging/errorLogStore';
 
 function buildPlayerTruthPayload(state: GameState) {
   return {
@@ -80,6 +81,7 @@ export interface HarnessTurnRouteOptions {
   gameSessionStore?: GameSessionStore;
   toolCompletion?: ToolCompletion;
   toolRuntimeEnabled?: boolean;
+  errorLogStore?: ErrorLogStore;
 }
 
 interface HarnessResponseTraceEntry {
@@ -133,6 +135,38 @@ function buildTurnTimingSummary(entries: TurnTimingEntry[], wallClockMs: number)
     slowest,
     entries: normalizedEntries,
   };
+}
+
+async function buildShadowFailureDetails(
+  session?: ShadowRunSession,
+): Promise<Record<string, unknown> | undefined> {
+  if (!session) return undefined;
+  try {
+    const wave = await session.wave;
+    return {
+      waveStatus: wave.status,
+      semantic: wave.semantic,
+      orderedActions: wave.turnBrief?.orderedActions.map((action) => ({
+        actionId: action.actionId,
+        operation: action.operation,
+        targetIds: action.targetIds,
+        scope: action.scope,
+        method: action.method,
+        dependsOnActionIds: action.dependsOnActionIds,
+        originalText: action.originalSpan.text,
+      })),
+      ambiguities: wave.turnBrief?.ambiguities,
+      rejectedProposals: wave.arbitration?.rejectedProposals,
+      transitionViolations: wave.arbitration?.transition.violations,
+      failedCalls: wave.callRecords.filter((call) => (
+        call.status !== 'completed' || call.errors.length > 0
+      )),
+    };
+  } catch (error) {
+    return {
+      diagnosticError: error instanceof Error ? error.message : String(error),
+    };
+  }
 }
 
 function generateRecap(state: GameState): string {
@@ -413,14 +447,16 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
           : env.aiShadowDeadlineMs,
           compilerTimeoutMs: env.aiShadowCompilerTimeoutMs,
           mainFactAuthorizationMode: env.aiShadowMainFactAuthorizationMode,
+          toolCompletion: options.toolCompletion,
         })
       : null
     : options.shadowCoordinator;
   const semanticPrefetchService = options.semanticPrefetchService === undefined
     ? env.aiSemanticPrefetchEnabled && shadowCoordinator
-      ? createDefaultSemanticPrefetchService()
+      ? createDefaultSemanticPrefetchService(options.toolCompletion)
       : null
     : options.semanticPrefetchService;
+  const turnErrorLogStore = options.errorLogStore ?? errorLogStore;
   const highRiskTakeoverActive = lowRiskTakeoverService === null
     ? false
     : lowRiskTakeoverService?.highRiskTakeoverEnabled
@@ -768,6 +804,15 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
         });
       } catch (error) {
         routeWarnings.push(`Shadow Run start failed: ${error instanceof Error ? error.message : String(error)}`);
+        turnErrorLogStore.error({
+          event: 'shadow.start_failed',
+          stage: 'shadow_start',
+          message: 'Shadow Run could not be started.',
+          requestId: String(request.id),
+          gameSessionId,
+          input,
+          error,
+        });
       }
     }
 
@@ -847,6 +892,16 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
           } catch (error) {
             lowRiskTakeoverService.discard(shadowSession.envelope.turnId);
             routeWarnings.push(`Low-risk takeover commit failed: ${error instanceof Error ? error.message : String(error)}`);
+            turnErrorLogStore.error({
+              event: 'takeover.commit_failed',
+              stage: 'low_risk_commit',
+              message: 'Low-risk takeover commit threw an exception.',
+              requestId: String(request.id),
+              gameSessionId,
+              turnId: shadowSession.envelope.turnId,
+              input,
+              error,
+            });
             if (shadowCoordinator) void shadowCoordinator.complete(shadowSession, resolution);
             return reply.code(503).send({
               error: 'low_risk_takeover_failed',
@@ -1042,6 +1097,19 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
       } catch (error) {
         lowRiskTakeoverService.discard(shadowSession.envelope.turnId);
         routeWarnings.push(`Low-risk takeover preparation failed: ${error instanceof Error ? error.message : String(error)}`);
+        turnErrorLogStore.error({
+          event: 'takeover.preparation_failed',
+          stage: 'low_risk_preparation',
+          message: 'Low-risk takeover preparation threw an exception.',
+          requestId: String(request.id),
+          gameSessionId,
+          turnId: shadowSession.envelope.turnId,
+          input,
+          error,
+          details: {
+            shadow: await buildShadowFailureDetails(shadowSession),
+          },
+        });
         lowRiskTakeoverCoordination = {
           status: 'bypassed',
           reason: 'preparation_failed',
@@ -1161,6 +1229,20 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
     }
 
     if (!resolution && legacyMainPathExitActive && phaseSixBlockingFailure) {
+      turnErrorLogStore.warn({
+        event: 'turn.intent_unconfirmed',
+        stage: 'turn_confirmation',
+        message: 'The action intent was rejected and the recoverable hold fallback was used.',
+        requestId: String(request.id),
+        gameSessionId,
+        turnId: shadowSession?.envelope.turnId,
+        input,
+        reason: phaseSixBlockingFailure.reason,
+        details: {
+          fallbackMode: phaseSixBlockingFailure.fallbackMode,
+          shadow: await buildShadowFailureDetails(shadowSession),
+        },
+      });
       resolution = resolveRecoverableIntentTurn(
         state,
         input,
@@ -1176,6 +1258,19 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
       };
     }
     if (!resolution && legacyMainPathExitActive && minimumFallbackReason) {
+      turnErrorLogStore.error({
+        event: 'turn.ai_unavailable',
+        stage: 'turn_confirmation',
+        message: 'No usable AI result was available; the minimum playable fallback was used.',
+        requestId: String(request.id),
+        gameSessionId,
+        turnId: shadowSession?.envelope.turnId,
+        input,
+        reason: minimumFallbackReason,
+        details: {
+          shadow: await buildShadowFailureDetails(shadowSession),
+        },
+      });
       resolution = resolveMinimumPlayableTurn(state, input);
       legacyMainPathExitCoordination = {
         status: 'offline_fallback',
@@ -1429,8 +1524,11 @@ export async function harnessTurnRoute(app: FastifyInstance, options: HarnessTur
   });
 }
 
-function createDefaultSemanticPrefetchService(): SemanticPrefetchService {
-  const semanticCompiler = createAiShadowAdapters().semanticCompiler;
+function createDefaultSemanticPrefetchService(toolCompletion?: ToolCompletion): SemanticPrefetchService {
+  const semanticCompiler = createAiShadowAdapters(
+    undefined,
+    toolCompletion ?? completeRoleWithTools,
+  ).semanticCompiler;
   return createSemanticPrefetchService({
     ttlMs: env.aiSemanticPrefetchTtlMs,
     compile: async ({ state, recommendation, envelope, signal }) => {

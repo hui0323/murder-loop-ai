@@ -13,6 +13,8 @@ import {
 } from '@murder-loop-ai/game-core';
 import type { GameState, RuleEvent, TurnResolution, WorldEvent } from '@murder-loop-ai/shared';
 import { createAiShadowAdapters } from '../ai/shadowAiAdapters';
+import { completeRoleWithTools } from '../ai/openaiClient';
+import type { ToolCompletion } from '../agent-runtime/types';
 import { shadowReportStore, type ShadowReportStore } from './shadowReportStore';
 
 const SHADOW_NPC_IDS = ['lin_yue', 'police_dispatch'];
@@ -59,12 +61,16 @@ export interface ShadowRunCoordinatorOptions {
   createTurnId?: () => string;
   runCandidateWave?: (input: RunShadowCandidateWaveInput) => Promise<ShadowCandidateWave>;
   finalize?: (input: FinalizeShadowRunInput) => ShadowRunReport;
+  toolCompletion?: ToolCompletion;
 }
 
 export function createShadowRunCoordinator(
   options: ShadowRunCoordinatorOptions = {},
 ): ShadowRunCoordinator {
-  const adapters = options.adapters ?? createAiShadowAdapters();
+  const adapters = options.adapters ?? createAiShadowAdapters(
+    undefined,
+    options.toolCompletion ?? completeRoleWithTools,
+  );
   const store = options.store ?? shadowReportStore;
   const deadlineMs = positiveDuration(options.deadlineMs, 6_000);
   const compilerTimeoutMs = positiveDuration(options.compilerTimeoutMs, 1_000);

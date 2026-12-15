@@ -4,14 +4,19 @@ import {
   type SemanticCompilerRequest,
   type TurnEnvelope,
 } from '@murder-loop-ai/ai-contracts';
+import type { GameState } from '@murder-loop-ai/shared';
 import type {
   ShadowCandidateAdapter,
   ShadowRunAdapters,
+  ShadowSemanticRecord,
   ShadowSpecialistRegistration,
 } from '@murder-loop-ai/game-core';
 import { validateTurnBriefTargetContract } from '@murder-loop-ai/game-core';
 import { z } from 'zod';
 import { completeRoleJson, type CompletionOptions } from './openaiClient';
+import { compileSemanticCompilerWithTools } from '../agent-runtime/semanticCompilerAgent';
+import { AgentRunError } from '../agent-runtime/runToolAgent';
+import type { ToolCompletion } from '../agent-runtime/types';
 import type { AiRole } from './roleConfig';
 
 export type ShadowCompletion = (
@@ -32,9 +37,14 @@ const ActionabilityReviewSchema = z.object({
 
 export function createAiShadowAdapters(
   complete: ShadowCompletion = completeShadowJson,
+  toolCompletion?: ToolCompletion,
 ): ShadowRunAdapters {
   const semanticCompiler = {
-    async compile(request: SemanticCompilerRequest, context?: { signal: AbortSignal }) {
+    async compile(request: SemanticCompilerRequest, context?: {
+      signal: AbortSignal;
+      state?: GameState;
+      onToolTraces?: (traces: ShadowSemanticRecord['toolTraces']) => void;
+    }) {
       const system = semanticCompilerPrompt();
       const options = {
         temperature: 0.1,
@@ -42,12 +52,31 @@ export function createAiShadowAdapters(
         signal: context?.signal,
         thinking: 'disabled' as const,
       };
-      let raw = await complete(
-        'semantic_compiler',
-        system,
-        request,
-        options,
-      );
+      let raw: unknown;
+      if (toolCompletion) {
+        if (!context?.state) throw new Error('Semantic Compiler tool runtime requires the current state projection.');
+        try {
+          const result = await compileSemanticCompilerWithTools({
+            request,
+            state: context.state,
+            instructions: system,
+            complete: toolCompletion,
+            signal: context.signal,
+          });
+          context.onToolTraces?.(result.traces);
+          raw = result.data;
+        } catch (error) {
+          if (error instanceof AgentRunError) context.onToolTraces?.(error.traces);
+          throw error;
+        }
+      } else {
+        raw = await complete(
+          'semantic_compiler',
+          system,
+          request,
+          options,
+        );
+      }
       if (!raw) throw new Error('Semantic Compiler returned no JSON.');
       let parsed = parseSemanticCompilerResult(raw, request.rawInput);
       const validationIssues = parsed.success
@@ -203,7 +232,7 @@ function projectEnvelope(envelope: TurnEnvelope): TurnEnvelope {
   };
 }
 
-function semanticCompilerPrompt(): string {
+export function semanticCompilerPrompt(): string {
   return [
     'You are the fast Semantic Compiler for a turn-based mystery game.',
     'Read only rawInput and compact playerContext from the request. Do not infer success, time, battery, observations, clues, killer/NPC decisions, state patches, death, or endings.',

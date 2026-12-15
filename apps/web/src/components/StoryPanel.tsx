@@ -86,8 +86,7 @@ export function StoryPanel({
               
               {node.type === 'player_input' && (
                 <div className="mr-1 max-w-[90%] rounded-lg border border-white/10 bg-zinc-900/90 px-4 py-2.5 font-sans text-sm text-zinc-200 shadow-lg md:mr-2 md:max-w-[82%] md:px-5 md:py-3 md:text-base">
-                  <div className="font-mono text-[10px] text-zinc-500 tracking-[0.18em] uppercase mb-1">你发出</div>
-                  <div className="leading-relaxed whitespace-pre-wrap">“{node.content}”</div>
+                  <div className="leading-relaxed whitespace-pre-wrap">{node.content}</div>
                 </div>
               )}
 

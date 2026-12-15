@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "build:with-audio": "npm run audio:prepare && npm run build",
     "typecheck": "tsc --noEmit",
-    "test": "tsx src/components/StoryPanel.test.tsx && tsx src/components/Sidebar.test.tsx && tsx src/components/DeductionWorkspace.test.tsx && tsx src/components/ClueRevealModal.test.tsx && tsx src/components/StartMenu.test.tsx && tsx src/components/CinematicIntro.test.tsx && tsx src/components/EndingArchive.test.tsx && tsx src/components/ScriptBrowser.test.tsx && tsx src/components/TurnTimingPanel.test.tsx && tsx src/audio/mappings.test.ts && tsx src/App.test.tsx && tsx src/clueRevealState.test.ts && tsx src/deductionWorkspace.test.ts && tsx src/knowledgeRelations.test.ts && tsx src/playerProgress.test.ts && tsx src/frontendState.test.ts && tsx src/turnViewModel.test.ts && tsx src/store/gameStore.test.ts",
+    "test": "tsx src/components/StoryPanel.test.tsx && tsx src/components/Sidebar.test.tsx && tsx src/components/RuntimeLogPanel.test.tsx && tsx src/components/DeductionWorkspace.test.tsx && tsx src/components/ClueRevealModal.test.tsx && tsx src/components/StartMenu.test.tsx && tsx src/components/CinematicIntro.test.tsx && tsx src/components/EndingArchive.test.tsx && tsx src/components/ScriptBrowser.test.tsx && tsx src/components/TurnTimingPanel.test.tsx && tsx src/audio/mappings.test.ts && tsx src/App.test.tsx && tsx src/clueRevealState.test.ts && tsx src/deductionWorkspace.test.ts && tsx src/knowledgeRelations.test.ts && tsx src/playerProgress.test.ts && tsx src/frontendState.test.ts && tsx src/turnViewModel.test.ts && tsx src/store/gameStore.test.ts",
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {

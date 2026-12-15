@@ -58,6 +58,16 @@ assert.equal(result.traces[0].toolName, 'turn_get_committed_projection');
 assert.equal(result.narration.text, '你锁好门锁，扣上了门链。');
 assert.equal(result.narration.clue, undefined);
 assert.ok(histories.at(-1)?.some((message) => message.role === 'tool' && message.tool_call_id === 'call-projection'));
+assert.match(String(histories[0]?.[0]?.content ?? ''), /默认不要写具体钟点/);
+
+const routineTimeComplete: ToolCompletion = async () => ({
+  role: 'assistant', content: '{"title":"等待","text":"你停下脚步，时间来到23:01。"}', refusal: null,
+});
+await assert.rejects(
+  narrateWithTools(context, 'action', routineTimeComplete),
+  /routine clock time/,
+  'ordinary turns must not emphasize the clock',
+);
 
 const invalidTimeComplete: ToolCompletion = async () => ({
   role: 'assistant', content: '{"title":"等待","text":"时间来到第1431分钟。"}', refusal: null,

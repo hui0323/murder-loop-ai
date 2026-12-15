@@ -59,6 +59,55 @@ export function simplifiedRouteChoiceForAction(
   return simplifiedRouteChoiceFromText(text);
 }
 
+export interface SimplifiedRouteAvailability {
+  choice: 'leave' | 'surrender';
+  status: 'available' | 'blocked';
+  reasonCode: 'available' | 'police_escort_required' | 'route_not_unlocked';
+  visibleReason: string | null;
+  suggestedActions: string[];
+}
+
+export function evaluateSimplifiedRouteChoice(
+  state: GameState,
+  choice: 'leave' | 'surrender',
+): SimplifiedRouteAvailability {
+  if (choice === 'surrender') {
+    return {
+      choice,
+      status: 'available',
+      reasonCode: 'available',
+      visibleReason: null,
+      suggestedActions: [],
+    };
+  }
+
+  const routeCanChange = !state.route || state.route === 'undecided';
+  const available = routeCanChange
+    && (state.minute >= 23 * 60 + 35 || state.policePhase === 'arrived');
+  if (available) {
+    return {
+      choice,
+      status: 'available',
+      reasonCode: 'available',
+      visibleReason: null,
+      suggestedActions: [],
+    };
+  }
+
+  const policeEscortRequired = state.policePhase === 'real_police_en_route';
+  return {
+    choice,
+    status: 'blocked',
+    reasonCode: policeEscortRequired ? 'police_escort_required' : 'route_not_unlocked',
+    visibleReason: policeEscortRequired
+      ? '你打算按接线员的建议前往一楼，但巡逻车还没有到达。你停在503门前，没有贸然独自进入楼道。'
+      : '你试图前往一楼公共区域，但楼道里的风险尚未排除。你停在503门前，没有进入楼道。',
+    suggestedActions: policeEscortRequired
+      ? ['保持通话并等待警方接应', '检查门锁和门链']
+      : ['检查门外动静', '联系警方或可信联系人', '检查门锁和门链'],
+  };
+}
+
 const CLUE = {
   wrongPackage: 'wrong_package',
   packageContents: 'package_contents',
@@ -96,7 +145,7 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     if (action.operation !== 'act') return false;
     const choice = simplifiedRouteChoiceForAction(action);
     if (choice === 'surrender' && canSurrender()) return true;
-    if (choice === 'leave' && currentRoute() === 'undecided' && state.minute >= 23 * 60 + 35) return true;
+    if (choice === 'leave' && evaluateSimplifiedRouteChoice(state, choice).status === 'available') return true;
     return aiOutcomes.some((event) => (
       event.status === 'completed'
       && event.sourceActionIds.includes(action.actionId)
@@ -205,7 +254,7 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     const routeChoice = choice === 'surrender' && canSurrender()
       ? choice
       : currentRoute() === 'undecided' ? choice : undefined;
-    if (routeChoice === 'leave' && state.minute >= 23 * 60 + 35) {
+    if (routeChoice === 'leave' && evaluateSimplifiedRouteChoice(state, routeChoice).status === 'available') {
       flags.playerReachedSafety = true;
       state.route = 'leave';
       if (state.room.package.state.opened || state.room.package.state.photographed || flags.evidenceExternalized) {
@@ -332,6 +381,10 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
     const hasLocation = /503|青荷公寓/.test(policeText);
     const hasThreat = /陈怀民|房东|门外|危险|威胁|杀|包裹/.test(policeText);
     const confirmed = hasLocation && hasThreat;
+    const leaveAvailability = evaluateSimplifiedRouteChoice(state, 'leave');
+    const confirmedGuidance = leaveAvailability.status === 'available'
+      ? '告诉你尽量前往一楼公共区域，巡逻车正在赶来。'
+      : '告诉你先保持通话并锁好门，不要独自下楼；巡逻车正在赶来，到场后再接应你离开。';
     push(confirmed ? 'police.dispatch_confirmed' : 'police.dispatch_pending', {
       eventType: 'police_response',
       kind: 'information_transfer',
@@ -340,7 +393,7 @@ export function applySimplifiedStorylets(input: StoryletInput): SimplifiedStoryl
       targetIds: ['police_dispatch'],
       subject: 'police_dispatch',
       summary: confirmed
-        ? '接线员确认了青荷公寓503室和门外的威胁，告诉你尽量前往一楼公共区域，巡逻车正在赶来。'
+        ? `接线员确认了青荷公寓503室和门外的威胁，${confirmedGuidance}`
         : '接线员回复：“请说明你现在的位置以及发生了什么。先保持通话，不要向陌生人透露银行卡密码或验证码。”',
       facts: [`police_phase:${confirmed ? 'real_police_en_route' : 'dispatch_pending'}`],
       ruleKind: 'message',

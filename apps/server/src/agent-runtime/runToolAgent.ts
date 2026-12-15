@@ -2,6 +2,7 @@ import type OpenAI from 'openai';
 import type { AiRole } from '../ai/roleConfig';
 import type { ToolRuntime } from './toolRuntime';
 import type { AgentRunResult, ToolCallContext, ToolCompletion, ToolTraceEntry } from './types';
+import { parseDsmlToolCalls } from './dsmlToolCalls';
 
 export async function runToolAgent<T>(input: {
   role: AiRole;
@@ -30,7 +31,7 @@ export async function runToolAgent<T>(input: {
   const traces: ToolTraceEntry[] = [];
 
   for (let modelCall = 1; modelCall <= maxModelCalls; modelCall += 1) {
-    const tools = runtime.listForCaller(context.caller).map((definition) => ({
+    const tools = modelCall === maxModelCalls ? [] : runtime.listForCaller(context.caller).map((definition) => ({
       type: 'function' as const,
       function: {
         name: definition.name,
@@ -44,10 +45,18 @@ export async function runToolAgent<T>(input: {
       signal: input.signal,
     });
     if (!message) throw new Error(`${context.caller} returned an empty assistant message.`);
-    messages.push(message);
+    const toolCalls = message.tool_calls?.length
+      ? message.tool_calls
+      : parseDsmlToolCalls(message.content ?? '').map((call, index) => ({
+          ...call,
+          id: `dsml-${modelCall}-${index + 1}`,
+        }));
+    messages.push(toolCalls === message.tool_calls
+      ? message
+      : { ...message, tool_calls: toolCalls });
 
-    if (message.tool_calls?.length) {
-      for (const call of message.tool_calls) {
+    if (toolCalls.length > 0) {
+      for (const call of toolCalls) {
         const args = parseArguments(call.function.arguments);
         const invocation = await runtime.invoke(call.function.name, args, context);
         traces.push(invocation.trace);
@@ -62,16 +71,51 @@ export async function runToolAgent<T>(input: {
 
     const text = message.content?.trim();
     if (!text) throw new Error(`${context.caller} returned neither tool calls nor final content.`);
-    return {
-      data: parseOutput(text),
-      rawText: text,
-      modelCalls: modelCall,
-      toolCalls: toolBudget - context.remainingToolCalls,
-      traces,
-    };
+    try {
+      return {
+        data: parseOutput(text),
+        rawText: text,
+        modelCalls: modelCall,
+        toolCalls: toolBudget - context.remainingToolCalls,
+        traces,
+      };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      if (modelCall < maxModelCalls) {
+        messages.push({
+          role: 'user',
+          content: `The previous final response could not be parsed: ${detail}. Return only the required bare JSON object. Do not use DSML, Markdown, or explanatory text.`,
+        });
+        continue;
+      }
+      const rawContent = text.slice(0, 4_000);
+      throw new AgentRunError(
+        `${context.caller} failed to parse final content: ${detail}; rawContent=${rawContent}`,
+        modelCall,
+        toolBudget - context.remainingToolCalls,
+        traces,
+      );
+    }
   }
 
-  throw new Error(`${context.caller} exceeded the model-call budget of ${maxModelCalls}.`);
+  throw new AgentRunError(
+    `${context.caller} exceeded the model-call budget of ${maxModelCalls}.`,
+    maxModelCalls,
+    toolBudget - context.remainingToolCalls,
+    traces,
+  );
+}
+
+export class AgentRunError extends Error {
+  constructor(
+    message: string,
+    readonly modelCalls: number,
+    readonly toolCalls: number,
+    readonly traces: ToolTraceEntry[],
+  ) {
+    super(message);
+    this.name = 'AgentRunError';
+  }
 }
 
 function parseArguments(raw: string): Record<string, unknown> {

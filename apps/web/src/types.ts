@@ -17,6 +17,7 @@ export type EndingId =
 
 export type EndingReason =
   | 'deadline_murder'
+  | 'opened_package_handoff'
   | 'forced_entry'
   | 'window_route'
   | 'ambient_pressure'
@@ -118,6 +119,8 @@ export interface CoordinationState {
   };
   turnTiming?: TurnTimingState;
   judgements?: Record<string, unknown>;
+  shadowRun?: { turnId: string; status: string };
+  legacyMainPathExit?: { status: string; reason?: string };
 }
 
 export interface GameState {

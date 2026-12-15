@@ -1,4 +1,4 @@
-import { Clock, House, MapPin } from 'lucide-react';
+import { House, MapPin } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useState } from 'react';
 import { VolumeControl } from './VolumeControl';
@@ -25,8 +25,7 @@ export function Header({ time, location, onRestart }: HeaderProps) {
   return (
     <header className="sticky top-0 z-20 flex items-center justify-between border-b border-white/5 bg-black/40 px-4 py-3 pr-16 backdrop-blur-md md:px-6 md:py-4 lg:pr-6">
       <div className="flex min-w-0 items-center gap-4 md:gap-6">
-        <div className="flex items-center gap-2 font-mono text-base tracking-wider text-zinc-300 md:text-lg">
-          <Clock className="w-4 h-4 text-zinc-500" />
+        <div className="flex items-center font-mono text-base tracking-wider text-zinc-300 md:text-lg">
           <motion.span
             key={time}
             initial={{ opacity: 0, y: -5 }} animate={{ opacity: 1, y: 0 }}

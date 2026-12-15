@@ -3,6 +3,7 @@ import { env } from '../env';
 import { createKeyPicker } from './apiKeyPool';
 import { configForRole, type AiProvider, type AiRole } from './roleConfig';
 import { extractJson } from './unwrapJsonObject';
+import { errorLogStore } from '../logging/errorLogStore';
 
 export interface CompletionOptions {
   modelOverride?: string;
@@ -45,18 +46,32 @@ export async function completeJson<T>(provider: AiProvider, system: string, user
     max_tokens: options.maxTokens,
     ...(options.thinking ? { thinking: { type: options.thinking } } : {}),
   } as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming;
-  const completion = await client.chat.completions.create(
-    request,
-    options.signal ? { signal: options.signal } : undefined,
-  );
+  try {
+    const completion = await client.chat.completions.create(
+      request,
+      options.signal ? { signal: options.signal } : undefined,
+    );
 
-  const content = completion.choices[0]?.message?.content;
-  if (!content) return null;
+    const content = completion.choices[0]?.message?.content;
+    if (!content) return null;
 
-  // 先用 extractJson 裁剪出合法 JSON，避免 AI 在 JSON 外包裹 markdown 或说明文字
-  const json = extractJson(content);
-  if (!json) return null;
-  return JSON.parse(json) as T;
+    // 先用 extractJson 裁剪出合法 JSON，避免 AI 在 JSON 外包裹 markdown 或说明文字
+    const json = extractJson(content);
+    if (!json) return null;
+    return JSON.parse(json) as T;
+  } catch (error) {
+    errorLogStore.error({
+      event: 'ai.completion_failed',
+      stage: 'ai_completion',
+      message: 'AI completion or response parsing failed.',
+      error,
+      details: {
+        provider,
+        model: config.model,
+      },
+    });
+    throw error;
+  }
 }
 
 export async function completeRoleJson<T>(role: AiRole, system: string, user: unknown, options: Omit<CompletionOptions, 'modelOverride'> = {}): Promise<T | null> {
@@ -81,16 +96,31 @@ export async function completeRoleWithTools(
   const config = configFor(roleConfig.provider, roleConfig.modelOverride);
   if (!config.apiKey) throw new Error(`No API key configured for ${roleConfig.provider}.`);
   const client = new OpenAI({ apiKey: config.apiKey, baseURL: config.baseURL });
-  const completion = await client.chat.completions.create({
-    model: config.model,
-    messages,
-    tools,
-    tool_choice: 'auto',
-    parallel_tool_calls: false,
-    temperature: options.temperature,
-    max_tokens: options.maxTokens,
-  }, options.signal ? { signal: options.signal } : undefined);
-  const message = completion.choices[0]?.message;
-  if (!message) throw new Error(`${role} returned no assistant message while using tools.`);
-  return message;
+  try {
+    const completion = await client.chat.completions.create({
+      model: config.model,
+      messages,
+      tools,
+      tool_choice: 'auto',
+      parallel_tool_calls: false,
+      temperature: options.temperature,
+      max_tokens: options.maxTokens,
+    }, options.signal ? { signal: options.signal } : undefined);
+    const message = completion.choices[0]?.message;
+    if (!message) throw new Error(`${role} returned no assistant message while using tools.`);
+    return message;
+  } catch (error) {
+    errorLogStore.error({
+      event: 'ai.tool_completion_failed',
+      stage: 'ai_tool_completion',
+      message: 'AI tool completion failed.',
+      error,
+      details: {
+        role,
+        provider: roleConfig.provider,
+        model: config.model,
+      },
+    });
+    throw error;
+  }
 }

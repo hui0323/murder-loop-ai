@@ -51,7 +51,7 @@ export const env = {
   aiHighRiskTakeoverEnabled: process.env.AI_HIGH_RISK_TAKEOVER_ENABLED === 'true',
   aiLegacyMainPathExitEnabled: booleanFlag(process.env.AI_LEGACY_MAIN_PATH_EXIT_ENABLED, true),
   aiShadowDeadlineMs: positiveInteger(process.env.AI_SHADOW_DEADLINE_MS, 15_000),
-  aiShadowCompilerTimeoutMs: positiveInteger(process.env.AI_SHADOW_COMPILER_TIMEOUT_MS, 5_000),
+  aiShadowCompilerTimeoutMs: positiveInteger(process.env.AI_SHADOW_COMPILER_TIMEOUT_MS, 15_000),
   aiShadowMainFactAuthorizationMode: process.env.AI_SHADOW_MAIN_FACT_AUTH_MODE === 'advisory_for_reversible_player'
     ? 'advisory_for_reversible_player' as const
     : 'strict' as const,

@@ -34,7 +34,7 @@ export async function narrateWithTools(
         : '只写当前环境或 NPC 事件，不复述玩家行动。',
       '可以按需调用 narrative_get_event_detail 查看单个事实，不得调用其他工具。',
       '最终只输出裸 JSON：{"title":"简短标题","text":"简体中文叙事"}。',
-      `正文若出现明确钟点，只允许 ${minuteLabel(context.minute)}；不得输出“第 N 分钟”等内部计数。`,
+      `默认不要写具体钟点，也不要写“时间到了/现在是/时间悄然流逝”。只有已确认事件形成关键时间节点（如23:47交接、警方到达）时才允许提及，且只能使用 ${minuteLabel(context.minute)}；不得输出“第 N 分钟”等内部计数。`,
     ].join('\n'),
     user: {
       slot,
@@ -56,11 +56,11 @@ export async function narrateWithTools(
     runtime: createGameToolRuntime(),
     complete,
     parseOutput: (text) => NarrationSchema.parse(normalizeNarrationOptionalFields(JSON.parse(text))),
-    maxModelCalls: 2,
-    maxToolCalls: 2,
+    maxModelCalls: 3,
+    maxToolCalls: 3,
     temperature: slot === 'action' ? 0.25 : 0.45,
   });
-  assertNarrationTime(result.data, context.minute);
+  assertNarrationTime(result.data, context);
   return {
     narration: result.data,
     modelCalls: result.modelCalls,
@@ -68,14 +68,19 @@ export async function narrateWithTools(
   };
 }
 
-function assertNarrationTime(narration: Narration, minute: number) {
-  const allowed = minuteLabel(minute);
+function assertNarrationTime(narration: Narration, context: NarrationContext) {
+  const allowed = minuteLabel(context.minute);
   const text = `${narration.title}\n${narration.text}`;
   if (/第\s*\d+\s*分钟/.test(text)) {
     throw new Error('Narration leaked the internal minute counter.');
   }
-  const invalidClock = [...text.matchAll(/\b(?:[01]?\d|2[0-3]):[0-5]\d/g)]
-    .some((match) => match[0] !== allowed);
+  const clockMatches = [...text.matchAll(/\b(?:[01]?\d|2[0-3]):[0-5]\d/g)];
+  const significantTimeNode = context.minute >= 23 * 60 + 47
+    || context.events.some((event) => /警方.*到达|巡逻车.*到达|23:47|交接/.test(event.summary));
+  if (clockMatches.length > 0 && !significantTimeNode) {
+    throw new Error('Narration includes routine clock time.');
+  }
+  const invalidClock = clockMatches.some((match) => match[0] !== allowed);
   if (invalidClock) {
     throw new Error(`Narration contains a time other than ${allowed}.`);
   }

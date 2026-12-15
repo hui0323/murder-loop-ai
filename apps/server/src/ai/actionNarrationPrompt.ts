@@ -31,8 +31,9 @@ export function buildActionNarrationSystemPrompt(input: ActionNarrationPromptInp
     '1. 所有面向玩家的 title、text 和 clue 文案必须使用简体中文，不得展示英文内部 ID。',
     '2. 使用第二人称限知视角，只描述玩家能够观察到的事实。',
     '3. 只有已确认事件明确形成结局时，才能输出 ending、isFatal 或 killerKilled。',
-    `4. 如果正文出现明确时间，只能使用：${input.allowedTimeLabels.join('、')}。`,
-    '5. 正文建议 20—220 个中文字符。只输出 JSON：{"title":"...","text":"..."}；仅在已确认新线索时增加 clue。',
+    '4. 默认不写具体钟点，不写“时间到了/现在是/时间悄然流逝”；只有已确认事件形成23:47交接、警方到达等关键时间节点时才允许提及。',
+    `5. 如果确实属于关键时间节点，明确时间只能使用：${input.allowedTimeLabels.join('、')}。`,
+    '6. 正文建议 20—220 个中文字符。只输出 JSON：{"title":"...","text":"..."}；仅在已确认新线索时增加 clue。',
     input.confirmedWorldEventsBlock,
   ].filter(Boolean).join('\n');
 }

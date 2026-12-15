@@ -1,4 +1,5 @@
 import type { GameState, RecommendedAction, TurnResolution } from '@murder-loop-ai/shared';
+import { evaluateSimplifiedRouteChoice } from './simplifiedStorylets';
 
 export function isSimplifiedGuidanceRequest(input: string): boolean {
   return /不知道怎么办|不知道做什么|不知道该|接下来怎么办|接下来做什么|现在怎么办|我该怎么办|该做什么|怎么做才好|没头绪/.test(input.trim());
@@ -33,7 +34,7 @@ function evidenceExternalized(state: GameState): boolean {
 export function recommendSimplifiedActions(state: GameState): RecommendedAction[] {
   if (state.ending) return [];
   const route = state.route ?? (doorSecured(state) ? 'fortify' : 'undecided');
-  if (route === 'undecided' && state.minute >= 23 * 60 + 35) {
+  if (route === 'undecided' && evaluateSimplifiedRouteChoice(state, 'leave').status === 'available') {
     return [
       {
         id: 'choice.fortify',

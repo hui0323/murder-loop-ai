@@ -72,7 +72,7 @@ export async function selectDirectorStorylets(input: {
       runtime: createGameToolRuntime(),
       complete: input.complete ?? completeRoleWithTools,
       parseOutput: (text) => DirectorOutputSchema.parse(JSON.parse(text)),
-      maxModelCalls: 3,
+      maxModelCalls: 4,
       maxToolCalls: 4,
       temperature: 0.1,
     });

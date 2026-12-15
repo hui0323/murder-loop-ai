@@ -16,6 +16,7 @@ import type {
   SemanticPrefetchService,
 } from '../prefetch/semanticPrefetchService';
 import type { LowRiskTakeoverService } from '../takeover/lowRiskTakeoverService';
+import { ErrorLogStore } from '../logging/errorLogStore';
 import { harnessTurnRoute } from './harnessTurn';
 
 function registerTestHarnessRoute(
@@ -26,6 +27,7 @@ function registerTestHarnessRoute(
     shadowCoordinator: null,
     lowRiskTakeoverService: null,
     semanticPrefetchService: null,
+    errorLogStore: new ErrorLogStore({ filePath: null }),
     ...options,
   });
 }

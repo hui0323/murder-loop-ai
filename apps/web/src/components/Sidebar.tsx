@@ -4,7 +4,6 @@ import {
   GitMerge,
   Scale,
   Smartphone,
-  X,
 } from 'lucide-react';
 import React, { useState } from 'react';
 import type { PlayerKnowledge, TruthDerivation } from '@murder-loop-ai/shared';
@@ -13,6 +12,7 @@ import { type ClueReadMap, isClueUnread } from '../clueRevealState';
 import { isConfirmedPositiveKnowledge } from '../deductionWorkspace';
 import type { Clue, TurnTimingState } from '../types';
 import { TurnTimingPanel } from './TurnTimingPanel';
+import { RuntimeLogPanel } from './RuntimeLogPanel';
 
 interface SidebarProps {
   clues: Clue[];
@@ -31,6 +31,8 @@ interface SidebarProps {
   onOpenInference?: () => void;
   onOpenTruth?: () => void;
   turnTiming?: TurnTimingState;
+  shadowRunId?: string;
+  fallbackReason?: string;
 }
 
 const STORY_BG = '你叫沈知夏，今天刚搬进青荷公寓 503。傍晚，房东陈怀民把钥匙交给你；维修工林越来检查过煤气管道。现在你在 23:00 醒来，桌上有一个陌生纸箱。李汶涛留下的账页指向23:47，陈怀民则想在那之前取回包裹。你可以调查、向外留证并提前防守；死亡不是预定剧情。';
@@ -92,7 +94,7 @@ export function InventoryItem({ sidebar }: InventoryItemProps) {
       </div>
       <p className="font-sans text-xs text-zinc-500">
         {sidebar?.phone.recording ? '录音中' : '可用'}
-        {sidebar?.phone.muted ? ' · 已静音' : ''}
+        {typeof sidebar?.phone.battery === 'number' ? ` · 电量 ${sidebar.phone.battery}%` : ''}
         {sidebar?.phone.muted ? ' · 已静音' : ''}
         {(sidebar?.phone.newMessages?.length ?? 0) > 0 ? ` · ${sidebar!.phone.newMessages.length} 条新消息` : ''}
       </p>
@@ -111,8 +113,10 @@ export function Sidebar({
   onOpenInference,
   onOpenTruth,
   turnTiming,
+  shadowRunId,
+  fallbackReason,
 }: SidebarProps) {
-  const [showMemories, setShowMemories] = useState(true);
+  const [showMemories, setShowMemories] = useState(false);
   const confirmedConclusionCount = knowledge.filter(
     isConfirmedPositiveKnowledge,
   ).length;
@@ -120,100 +124,83 @@ export function Sidebar({
 
   return (
     <aside className="flex h-full w-full flex-col overflow-y-auto border-l border-white/5 bg-[#0a0a0c] lg:h-[calc(100vh-65px)] lg:w-80">
-      <div className="flex-1 p-4 pt-4 md:p-6 lg:pt-6">
-        <button
-          type="button"
-          onClick={() => setShowMemories(!showMemories)}
-          className="mb-6 flex w-full items-center gap-2 rounded-lg border border-white/5 bg-zinc-900/40 px-3 py-2 text-left transition-colors hover:bg-zinc-900/60"
-        >
-          <BookOpen className="h-4 w-4 text-zinc-500" />
-          <span className="font-mono text-xs uppercase tracking-widest text-zinc-400">前情 & 回忆</span>
-          <span className="ml-auto text-xs text-zinc-600">{showMemories ? '收起' : '展开'}</span>
-        </button>
-
-        {showMemories && (
-          <div className="mb-6 space-y-4 rounded-lg border border-white/5 bg-zinc-900/40 p-4">
-            <div className="flex items-center justify-between">
-              <h3 className="font-mono text-xs uppercase text-zinc-500">故事背景</h3>
-              <button type="button" onClick={() => setShowMemories(false)} className="text-zinc-600 hover:text-zinc-400">
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-            <p className="font-sans text-xs leading-relaxed text-zinc-400">{STORY_BG}</p>
-            {recap && recap !== STORY_BG && (
-              <>
-                <div className="border-t border-white/5" />
-                <h3 className="font-mono text-xs uppercase text-zinc-500">前情提要</h3>
-                {recap.split('\n').map((line, i) => (
-                  <p key={`${line}-${i}`} className="font-sans text-xs leading-relaxed text-zinc-400">{line}</p>
-                ))}
-              </>
-            )}
+      <div className="flex-1 space-y-6 p-4 md:p-6">
+        <section className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Brain className="h-4 w-4 text-zinc-500" />
+            <h2 className="font-mono text-sm uppercase tracking-widest text-zinc-400">当前状态</h2>
           </div>
-        )}
-
-        <TurnTimingPanel timing={turnTiming} />
-
-        <div className="mb-6 flex items-center gap-2">
-          <Brain className="h-4 w-4 text-zinc-500" />
-          <h2 className="font-mono text-sm uppercase tracking-widest text-zinc-400">已知情报</h2>
-        </div>
-
-        <div className="space-y-6">
-          <div className="space-y-3">
-            <h3 className="border-b border-white/5 pb-2 font-mono text-xs uppercase text-zinc-600">自身状态</h3>
-            <ul className="space-y-2 font-sans text-sm text-zinc-400">
-              <li className="flex items-center gap-2">
+          <div className="grid grid-cols-2 gap-2 text-xs">
+            <div className="rounded-lg border border-white/5 bg-zinc-900/40 p-3">
+              <div className="mb-1 text-zinc-600">风险</div>
+              <div className="flex items-center gap-2 text-zinc-300">
                 <div className={`h-1.5 w-1.5 rounded-full ${(sidebar?.threat?.level ?? 0) >= 60 ? 'bg-rose-500' : (sidebar?.threat?.level ?? 0) >= 40 ? 'bg-amber-500' : 'bg-zinc-500'}`} />
                 {sidebar?.threat?.label ?? '相对平静'}
-              </li>
-              <li className="flex items-center gap-2">
-                <div className="h-1.5 w-1.5 rounded-full bg-zinc-500" />
-                {sidebar?.phaseLabel ?? '循环开始'}
-              </li>
-            </ul>
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/5 bg-zinc-900/40 p-3">
+              <div className="mb-1 text-zinc-600">阶段</div>
+              <div className="text-zinc-300">{sidebar?.phaseLabel ?? '循环开始'}</div>
+            </div>
           </div>
+        </section>
 
-          <div className="grid grid-cols-2 gap-2">
+        <section className="space-y-3">
+          <div className="flex items-center gap-2 border-b border-white/5 pb-2">
+            <Smartphone className="h-4 w-4 text-zinc-500" />
+            <h2 className="font-mono text-xs uppercase text-zinc-500">线索与物品</h2>
+          </div>
+          <div className="grid gap-3">
+            {clues.length === 0 && (
+              <p className="rounded-lg border border-dashed border-white/5 p-3 text-xs leading-relaxed text-zinc-600">
+                还没有收集到线索，可以先检查包裹和房间。
+              </p>
+            )}
+            {clues.map((clue) => (
+              <ClueItem
+                key={clue.id}
+                clue={clue}
+                unread={isClueUnread(clue, readClues)}
+                onSelect={onClueSelect}
+              />
+            ))}
+            <InventoryItem sidebar={sidebar} />
+          </div>
+        </section>
+
+        <section className="space-y-3">
+          <div className="flex items-center gap-2 border-b border-white/5 pb-2">
+            <GitMerge className="h-4 w-4 text-zinc-500" />
+            <h2 className="font-mono text-xs uppercase text-zinc-500">推理</h2>
+          </div>
+          <div className={`grid gap-2 ${canDeriveTruth ? 'grid-cols-2' : 'grid-cols-1'}`}>
             <button
               type="button"
               onClick={onOpenInference}
               className="group rounded-xl border border-amber-300/15 bg-amber-300/[0.045] p-3 text-left transition hover:border-amber-300/30 hover:bg-amber-300/[0.075]"
             >
               <GitMerge className="h-4 w-4 text-amber-300/65 transition group-hover:text-amber-200" />
-              <span className="mt-2 block font-serif text-sm text-zinc-200">
-                结论推理
-              </span>
-              <span className="mt-1 block text-[10px] leading-relaxed text-zinc-600">
-                组合线索与结论
-              </span>
+              <span className="mt-2 block font-serif text-sm text-zinc-200">结论推理</span>
+              <span className="mt-1 block text-[10px] leading-relaxed text-zinc-600">组合线索与结论</span>
             </button>
-            <button
-              type="button"
-              onClick={onOpenTruth}
-              title={canDeriveTruth
-                ? `使用全部 ${confirmedConclusionCount} 条结论推导真相`
-                : '至少需要一条正向结论'}
-              className={`group rounded-xl border p-3 text-left transition hover:border-cyan-300/30 hover:bg-cyan-300/[0.07] ${
-                canDeriveTruth
-                  ? 'border-cyan-300/15 bg-cyan-300/[0.04]'
-                  : 'border-white/7 bg-white/[0.02]'
-              }`}
-            >
-              <Scale className="h-4 w-4 text-cyan-300/65 transition group-hover:text-cyan-200" />
-              <span className="mt-2 block font-serif text-sm text-zinc-200">
-                真相推导
-              </span>
-              <span className="mt-1 block text-[10px] leading-relaxed text-zinc-600">
-                {canDeriveTruth
-                  ? `使用全部 ${confirmedConclusionCount} 条结论`
-                  : '还没有正向结论'}
-              </span>
-            </button>
+            {canDeriveTruth && (
+              <button
+                type="button"
+                onClick={onOpenTruth}
+                title={`使用全部 ${confirmedConclusionCount} 条结论推导真相`}
+                className="group rounded-xl border border-cyan-300/15 bg-cyan-300/[0.04] p-3 text-left transition hover:border-cyan-300/30 hover:bg-cyan-300/[0.07]"
+              >
+                <Scale className="h-4 w-4 text-cyan-300/65 transition group-hover:text-cyan-200" />
+                <span className="mt-2 block font-serif text-sm text-zinc-200">真相推导</span>
+                <span className="mt-1 block text-[10px] leading-relaxed text-zinc-600">
+                  使用全部 {confirmedConclusionCount} 条结论
+                </span>
+              </button>
+            )}
           </div>
 
           {knowledge.length > 0 && (
-            <div className="space-y-3">
+            <div className="space-y-3 pt-2">
               <div className="flex items-center justify-between border-b border-white/5 pb-2">
                 <h3 className="font-mono text-xs uppercase text-zinc-600">推理结论</h3>
                 {truth && (
@@ -254,27 +241,48 @@ export function Sidebar({
               </div>
             </div>
           )}
+        </section>
 
-          <div className="space-y-3">
-            <h3 className="border-b border-white/5 pb-2 font-mono text-xs uppercase text-zinc-600">线索 & 物品</h3>
-            <div className="grid gap-3">
-              {clues.map((clue) => (
-                <ClueItem
-                  key={clue.id}
-                  clue={clue}
-                  unread={isClueUnread(clue, readClues)}
-                  onSelect={onClueSelect}
-                />
-              ))}
-              <InventoryItem sidebar={sidebar} />
+        <div className="space-y-3 border-t border-white/5 pt-4">
+          <button
+            type="button"
+            onClick={() => setShowMemories(!showMemories)}
+            className="flex w-full items-center gap-2 rounded-lg border border-white/5 bg-zinc-900/40 px-3 py-2 text-left transition-colors hover:bg-zinc-900/60"
+          >
+            <BookOpen className="h-4 w-4 text-zinc-500" />
+            <span className="font-mono text-xs uppercase tracking-widest text-zinc-400">前情与回忆</span>
+            <span className="ml-auto text-xs text-zinc-600">{showMemories ? '收起' : '展开'}</span>
+          </button>
+
+          {showMemories && (
+            <div className="space-y-4 rounded-lg border border-white/5 bg-zinc-900/40 p-4">
+              <h3 className="font-mono text-xs uppercase text-zinc-500">故事背景</h3>
+              <p className="font-sans text-xs leading-relaxed text-zinc-400">{STORY_BG}</p>
+              {recap && recap !== STORY_BG && (
+                <>
+                  <div className="border-t border-white/5" />
+                  <h3 className="font-mono text-xs uppercase text-zinc-500">前情提要</h3>
+                  {recap.split('\n').map((line, i) => (
+                    <p key={`${line}-${i}`} className="font-sans text-xs leading-relaxed text-zinc-400">{line}</p>
+                  ))}
+                </>
+              )}
             </div>
-          </div>
-        </div>
-      </div>
+          )}
 
-      <div className="border-t border-white/5 bg-black/20 p-4 text-center">
-        <div className="break-all font-mono text-[10px] tracking-widest text-zinc-700">
-          会话：503 // 环境：危险 // 版本：0.3.1
+          <details className="rounded-lg border border-white/5 bg-zinc-900/30 px-3 py-2">
+            <summary className="cursor-pointer list-none font-mono text-xs uppercase tracking-widest text-zinc-500 outline-none hover:text-zinc-300 focus-visible:text-zinc-200">
+              运行与诊断
+            </summary>
+            <div className="mt-3">
+              <RuntimeLogPanel
+                shadowRunId={shadowRunId}
+                fallbackReason={fallbackReason}
+                turnTiming={turnTiming}
+              />
+              <TurnTimingPanel timing={turnTiming} />
+            </div>
+          </details>
         </div>
       </div>
     </aside>

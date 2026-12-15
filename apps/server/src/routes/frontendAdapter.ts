@@ -265,7 +265,7 @@ async function narrateActionForFrontend(context: NarrationContext, blackboard: R
       '【严格结局声明】只有当本回合事件已经把结局坐实时，才能声明 ending / isFatal / killerKilled。',
       '不能因为玩家嘴上说“我逃出去了”“我已经到手机店了”就直接给结局；必须是事件里已经完成了逃离、制服、死亡或脱险。',
       '可选字段：ending（death|escaped_no_evidence|escaped_with_evidence）。具体死因或逃脱原因由规则系统写入 endingReason，叙事不能自造旧结局名。',
-      `【时间一致性】如果正文里出现明确钟点、短信发送时间、来电时间，必须只使用这些允许时间：${allowedTimeLabels.join('、')}。不要编造上下文里不存在的时间。`,
+      `【时间表达】默认不要写具体钟点，也不要写“时间到了/现在是/时间悄然流逝”。只有已确认事件形成23:47交接、警方到达等关键时间节点时才允许提及，且只能使用：${allowedTimeLabels.join('、')}。不要编造上下文里不存在的时间。`,
       '220-520 个中文字符。只输出 JSON：{“title”:”...”,”text”:”...”,“ending”:”可选 endingId”}。',
     ].join('\n')
       + '\n' + formatConfirmedWorldEventsPromptBlock(narrationContext.confirmedWorldEvents);
@@ -301,7 +301,7 @@ async function narrateAmbientForFrontend(context: NarrationContext, blackboard: 
       '不得借用未出现在 confirmedFacts 中的旧叙事细节来补充本回合事实。',
       '【严格结局声明】只有当本回合事件已经把结局坐实时，才能声明 ending / isFatal / killerKilled。',
       '不能因为玩家嘴上说自己已经脱险就直接给结局；必须是外部事件已经把结果坐实。',
-      `【时间一致性】如果正文里出现明确钟点、短信发送时间、来电时间，必须只使用这些允许时间：${allowedTimeLabels.join('、')}。不要编造上下文里不存在的时间。`,
+      `【时间表达】默认不要写具体钟点，也不要写“时间到了/现在是/时间悄然流逝”。只有已确认事件形成23:47交接、警方到达等关键时间节点时才允许提及，且只能使用：${allowedTimeLabels.join('、')}。不要编造上下文里不存在的时间。`,
       '90-240 个中文字符。只输出 JSON：{"title":"...","text":"...","ending":"可选 endingId"}。',
     ].join('\n')
       + '\n' + formatConfirmedWorldEventsPromptBlock(narrationContext.confirmedWorldEvents);

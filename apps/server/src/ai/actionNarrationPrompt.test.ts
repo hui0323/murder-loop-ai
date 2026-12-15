@@ -13,6 +13,8 @@ assert.match(prompt, /每个动作、物品、人物和后果都必须能由 con
 assert.match(prompt, /所需物品不可用而失败/);
 assert.match(prompt, /自然说明这次取用没有获得目标物品/);
 assert.match(prompt, /所有面向玩家的 title、text 和 clue 文案必须使用简体中文/);
+assert.match(prompt, /默认不写具体钟点/);
+assert.match(prompt, /关键时间节点/);
 
 assert.doesNotMatch(prompt, /我打开纸条|玩家在锁门|书脊\/包裹\/纸条/);
 assert.doesNotMatch(prompt, /枪|火箭筒/);

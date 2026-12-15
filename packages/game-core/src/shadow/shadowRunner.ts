@@ -83,6 +83,14 @@ export interface ShadowSemanticRecord {
   status: 'compiled' | 'clarification_required' | 'fallback_to_world_model' | 'schema_invalid' | 'timed_out' | 'failed';
   durationMs: number;
   issues: string[];
+  toolTraces?: Array<{
+    toolName: string;
+    ok: boolean;
+    errorCode?: string;
+    cached: boolean;
+    durationMs: number;
+    stateVersion: number;
+  }>;
 }
 
 export interface ShadowCandidateWave {
@@ -192,6 +200,7 @@ export async function runShadowCandidateWave(
   const compiler = prefetched ?? await runCompiler(
     input.adapters.semanticCompiler,
     compilerRequest,
+    input.state,
     compilerTimeout(input.compilerTimeoutMs, input.envelope),
     input.signal,
   );
@@ -334,6 +343,7 @@ export async function compileShadowTurnBrief(
   return runCompiler(
     input.semanticCompiler,
     request,
+    input.state,
     compilerTimeout(input.compilerTimeoutMs, input.envelope),
     input.signal,
   );
@@ -476,9 +486,6 @@ function buildCompactPlayerContext(
   ];
   entityAliasIndex.social_feed = ['social_feed', '小红书', '社交平台'];
   entityAliasIndex.web_search = ['web_search', '浏览器', '搜索', '百度', '谷歌'];
-  const chenKnownAtDoor = Object.keys(state.storyFlags ?? {}).some((key) => (
-    key.startsWith('storylet.chen.')
-  ));
   return {
     facts: knowledge.player.facts,
     availableAssets: listPlayerAvailableAssets(state),
@@ -501,15 +508,8 @@ function buildCompactPlayerContext(
     ],
     recentConfirmedEventIds: (state.world?.events ?? []).slice(-5).map((event) => event.id),
     entityAliasIndex,
-    recentReferenceCandidates: [
-      ...(state.room.package.visible
-        ? [{ originalText: '桌上的包裹（那个箱子）', entityIds: ['package'] }]
-        : []),
-      ...(chenKnownAtDoor
-        ? [{ originalText: '门外的陈怀民（房东）', entityIds: ['chen_huaimin'] }]
-        : []),
-    ],
-    phaseSummary: `${state.phase} at minute ${state.minute}${chenKnownAtDoor ? '；陈怀民已确认在503门外' : ''}`,
+    recentReferenceCandidates: [],
+    phaseSummary: `${state.phase} at minute ${state.minute}`,
   };
 }
 
@@ -539,6 +539,7 @@ function buildConditionalSignals(brief: TurnBrief): ConditionalIntentSignal[] {
 async function runCompiler(
   compiler: SemanticCompiler,
   request: SemanticCompilerRequest,
+  state: GameState,
   timeoutMs: number,
   externalSignal?: AbortSignal,
 ): Promise<ShadowSemanticCompilation> {
@@ -553,6 +554,7 @@ async function runCompiler(
     };
   }
   const controller = new AbortController();
+  let toolTraces: ShadowSemanticRecord['toolTraces'];
   const timeout = Math.max(0, timeoutMs);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timedOut = new Promise<{ kind: 'timeout' }>((resolve) => {
@@ -571,7 +573,11 @@ async function runCompiler(
   };
   externalSignal?.addEventListener('abort', cancelFromCaller, { once: true });
   const execution = Promise.resolve()
-    .then(() => compiler.compile(request, { signal: controller.signal }))
+    .then(() => compiler.compile(request, {
+      signal: controller.signal,
+      state,
+      onToolTraces: (traces) => { toolTraces = traces; },
+    }))
     .then((value) => ({ kind: 'value' as const, value }))
     .catch((error: unknown) => ({ kind: 'error' as const, error }));
   const outcome = await Promise.race([execution, timedOut, cancelled]);
@@ -591,6 +597,7 @@ async function runCompiler(
         status: 'failed',
         durationMs,
         issues: [outcome.error instanceof Error ? outcome.error.message : String(outcome.error)],
+        toolTraces,
       },
     };
   }
@@ -613,6 +620,7 @@ async function runCompiler(
         issues: parsed.data.status === 'clarification_required'
           ? parsed.data.questions
           : [parsed.data.reasonCode],
+        toolTraces,
       },
     };
   }
@@ -623,7 +631,12 @@ async function runCompiler(
     };
   }
   return {
-    record: { status: 'compiled', durationMs, issues: [] },
+    record: {
+      status: 'compiled',
+      durationMs,
+      issues: [],
+      toolTraces,
+    },
     brief: validation.brief,
   };
 }

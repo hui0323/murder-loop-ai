@@ -2,7 +2,7 @@ import type OpenAI from 'openai';
 import type { GameState } from '@murder-loop-ai/shared';
 import type { AiRole } from '../ai/roleConfig';
 
-export type AgentCaller = 'director' | 'narrator' | 'killer_policy' | 'host' | 'eval';
+export type AgentCaller = 'semantic_compiler' | 'director' | 'narrator' | 'killer_policy' | 'host' | 'eval';
 
 export interface ToolCallContext {
   caller: AgentCaller;

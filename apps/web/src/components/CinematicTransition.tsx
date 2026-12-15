@@ -1,6 +1,17 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 
+export const ENDING_STEP_ANIMATION = {
+  initialOpacity: 0.2,
+  initialBlurPx: 4,
+  duration: 0.8,
+};
+
+export const ENDING_FINAL_ANIMATION = {
+  ...ENDING_STEP_ANIMATION,
+  buttonDelay: 0.3,
+};
+
 interface CinematicTransitionProps {
   kind: 'death' | 'survived';
   title: string;
@@ -76,10 +87,10 @@ export function CinematicTransition({ kind, title, summary, method, onComplete }
           {step === 1 && (
             <motion.p
               key="ending-title"
-              initial={{ opacity: 0, y: 18, filter: 'blur(12px)' }}
+              initial={{ opacity: ENDING_STEP_ANIMATION.initialOpacity, y: 18, filter: `blur(${ENDING_STEP_ANIMATION.initialBlurPx}px)` }}
               animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, y: -18, filter: 'blur(12px)' }}
-              transition={{ duration: 1.8, ease: [0.25, 1, 0.5, 1] }}
+              exit={{ opacity: 0, y: -18, filter: `blur(${ENDING_STEP_ANIMATION.initialBlurPx}px)` }}
+              transition={{ duration: ENDING_STEP_ANIMATION.duration, ease: [0.25, 1, 0.5, 1] }}
               className={`font-serif text-2xl md:text-4xl tracking-[0.18em] ${isDeath ? 'text-[#f0d8d8]' : 'text-[#e7f4ea]'}`}
             >
               {title}
@@ -89,10 +100,10 @@ export function CinematicTransition({ kind, title, summary, method, onComplete }
           {step === 2 && (
             <motion.p
               key="ending-first"
-              initial={{ opacity: 0, y: 14, filter: 'blur(10px)' }}
+              initial={{ opacity: ENDING_STEP_ANIMATION.initialOpacity, y: 14, filter: `blur(${ENDING_STEP_ANIMATION.initialBlurPx}px)` }}
               animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, y: -14, filter: 'blur(10px)' }}
-              transition={{ duration: 1.8, ease: [0.25, 1, 0.5, 1] }}
+              exit={{ opacity: 0, y: -14, filter: `blur(${ENDING_STEP_ANIMATION.initialBlurPx}px)` }}
+              transition={{ duration: ENDING_STEP_ANIMATION.duration, ease: [0.25, 1, 0.5, 1] }}
               className="font-serif text-xl md:text-2xl tracking-[0.1em] leading-[2]"
             >
               {lines.first}
@@ -102,10 +113,10 @@ export function CinematicTransition({ kind, title, summary, method, onComplete }
           {step === 3 && (
             <motion.p
               key="ending-method"
-              initial={{ opacity: 0, filter: 'blur(10px)' }}
+              initial={{ opacity: ENDING_STEP_ANIMATION.initialOpacity, filter: `blur(${ENDING_STEP_ANIMATION.initialBlurPx}px)` }}
               animate={{ opacity: 1, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, filter: 'blur(10px)' }}
-              transition={{ duration: 1.8, ease: 'easeOut' }}
+              exit={{ opacity: 0, filter: `blur(${ENDING_STEP_ANIMATION.initialBlurPx}px)` }}
+              transition={{ duration: ENDING_STEP_ANIMATION.duration, ease: 'easeOut' }}
               className="font-serif text-lg md:text-xl tracking-[0.12em] leading-[2] text-zinc-400"
             >
               {method || lines.second}
@@ -115,10 +126,10 @@ export function CinematicTransition({ kind, title, summary, method, onComplete }
           {step === 4 && (
             <motion.div
               key="ending-final"
-              initial={{ opacity: 0, scale: 0.9, filter: 'blur(15px)' }}
+              initial={{ opacity: ENDING_FINAL_ANIMATION.initialOpacity, scale: 0.98, filter: `blur(${ENDING_FINAL_ANIMATION.initialBlurPx}px)` }}
               animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }}
-              exit={{ opacity: 0, scale: 1.08, filter: 'blur(15px)' }}
-              transition={{ duration: 2.2, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, scale: 1.03, filter: `blur(${ENDING_FINAL_ANIMATION.initialBlurPx}px)` }}
+              transition={{ duration: ENDING_FINAL_ANIMATION.duration, ease: [0.22, 1, 0.36, 1] }}
               className="space-y-8"
             >
               <p className="font-serif text-[24px] md:text-[34px] tracking-[0.24em] drop-shadow-2xl">
@@ -127,7 +138,7 @@ export function CinematicTransition({ kind, title, summary, method, onComplete }
               <motion.button
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 1.5, duration: 1 }}
+                transition={{ delay: ENDING_FINAL_ANIMATION.buttonDelay, duration: ENDING_FINAL_ANIMATION.duration }}
                 onClick={(e) => { e.stopPropagation(); void handleComplete(); }}
                 disabled={actionPending}
                 className="pointer-events-auto px-8 py-3 border border-white/10 rounded-lg bg-white/5 hover:bg-white/10 disabled:cursor-wait disabled:opacity-60 transition-colors text-zinc-300 font-serif text-lg tracking-[0.15em]"

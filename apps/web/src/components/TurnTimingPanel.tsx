@@ -48,7 +48,7 @@ export function TurnTimingPanel({ timing }: TurnTimingPanelProps) {
   const maxDuration = Math.max(1, ...timing.entries.map((entry) => entry.durationMs));
 
   return (
-    <details open className="mb-6 rounded-lg border border-cyan-300/10 bg-cyan-950/10">
+    <details className="rounded-lg border border-cyan-300/10 bg-cyan-950/10">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 marker:hidden">
         <Clock3 className="h-4 w-4 text-cyan-300/70" />
         <span className="font-mono text-xs tracking-widest text-zinc-300">本回合耗时</span>

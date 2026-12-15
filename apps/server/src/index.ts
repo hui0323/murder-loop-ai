@@ -10,8 +10,25 @@ import { scoreRunRoute } from './routes/scoreRun';
 import { frontendAdapterRoute } from './routes/frontendAdapter';
 import { harnessTurnRoute } from './routes/harnessTurn';
 import { shadowReportsRoute } from './routes/shadowReports';
+import { errorLogsRoute } from './routes/errorLogs';
+import { errorLogStore } from './logging/errorLogStore';
 
 const app = Fastify({ logger: true });
+
+app.addHook('onError', async (request, reply, error) => {
+  errorLogStore.error({
+    event: 'http.request_failed',
+    stage: 'http_request',
+    message: error.message,
+    requestId: String(request.id),
+    error,
+    details: {
+      method: request.method,
+      url: request.url,
+      statusCode: reply.statusCode,
+    },
+  });
+});
 
 await app.register(cors, {
   origin: true,
@@ -40,6 +57,7 @@ async function registerDebugRoutes(app: FastifyInstance) {
   await app.register(npcReplyRoute);
   await app.register(scoreRunRoute);
   await app.register(shadowReportsRoute);
+  await app.register(errorLogsRoute);
 }
 
 async function registerLegacyRoutes(app: FastifyInstance) {
